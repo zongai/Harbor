@@ -770,7 +770,7 @@ struct ArticleRow: View {
                     Text(bl)
                         .font(AppTypography.caption())
                         .foregroundStyle(.red.opacity(0.85))
-                        .lineLimit(1)
+                        .lineLimit(2)
                 }
             }
             .padding(.vertical, AppSpacing.md)

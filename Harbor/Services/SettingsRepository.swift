@@ -27,6 +27,8 @@ struct PersistedAppSettings: Codable {
     var wifiPrefetchUnreadOnly: Bool = true
     var fullContentURLPrefixEnabled: Bool = false
     var fullContentURLPrefix: String = ""
+    /// 全文抓取：浏览器 UA 结果过短或失败时，再用 Googlebot UA 重试一次（默认关）
+    var googlebotFullContentFallbackEnabled: Bool = false
     var globalSummaryPresetID: String = SummaryPromptPreset.standardID
     var summaryPromptPresets: [SummaryPromptPreset] = SummaryPromptPreset.builtInDefaults
     var smartInterestFilterEnabled: Bool = false
@@ -93,6 +95,7 @@ enum SettingsRepository {
         d.set(s.wifiPrefetchUnreadOnly, forKey: "wifiPrefetchUnreadOnly")
         d.set(s.fullContentURLPrefixEnabled, forKey: "fullContentURLPrefixEnabled")
         d.set(s.fullContentURLPrefix, forKey: "fullContentURLPrefix")
+        d.set(s.googlebotFullContentFallbackEnabled, forKey: "googlebotFullContentFallbackEnabled")
         d.set(s.globalSummaryPresetID, forKey: "globalSummaryPresetID")
         if let data = try? JSONEncoder().encode(s.summaryPromptPresets) {
             d.set(data, forKey: "summaryPromptPresets")
@@ -208,6 +211,8 @@ enum SettingsRepository {
         }
         s.fullContentURLPrefixEnabled = d.object(forKey: "fullContentURLPrefixEnabled") as? Bool ?? false
         s.fullContentURLPrefix = d.string(forKey: "fullContentURLPrefix") ?? ""
+        s.googlebotFullContentFallbackEnabled =
+            d.object(forKey: "googlebotFullContentFallbackEnabled") as? Bool ?? false
         if let data = d.data(forKey: "summaryPromptPresets"),
            let list = try? JSONDecoder().decode([SummaryPromptPreset].self, from: data), !list.isEmpty {
             s.summaryPromptPresets = list

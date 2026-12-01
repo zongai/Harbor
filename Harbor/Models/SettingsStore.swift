@@ -44,6 +44,8 @@ final class SettingsStore {
     var wifiPrefetchUnreadOnly: Bool = true
     var fullContentURLPrefixEnabled: Bool = false
     var fullContentURLPrefix: String = ""
+    /// 全文抓取失败/过短时用 Googlebot UA 再试一次（默认关）
+    var googlebotFullContentFallbackEnabled: Bool = false
     var globalSummaryPresetID: String = SummaryPromptPreset.standardID
     var summaryPromptPresets: [SummaryPromptPreset] = SummaryPromptPreset.builtInDefaults
     var smartInterestFilterEnabled: Bool = false
