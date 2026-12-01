@@ -182,6 +182,12 @@ class AppStore: AIService.Runtime {
         set { settings.fullContentURLPrefix = newValue }
     }
 
+    /// 全文抓取：主 UA 过短或失败时用 Googlebot 再试（默认关）
+    var googlebotFullContentFallbackEnabled: Bool {
+        get { settings.googlebotFullContentFallbackEnabled }
+        set { settings.googlebotFullContentFallbackEnabled = newValue }
+    }
+
     var globalSummaryPresetID: String {
         get { settings.globalSummaryPresetID }
         set { settings.globalSummaryPresetID = newValue }
@@ -848,6 +854,7 @@ class AppStore: AIService.Runtime {
         var fullContentCacheDays: Int
         var fullContentURLPrefixEnabled: Bool?
         var fullContentURLPrefix: String?
+        var googlebotFullContentFallbackEnabled: Bool?
         var feedSortMode: String?
         var appFontFamily: String?
         var targetLanguage: String?
@@ -940,6 +947,7 @@ class AppStore: AIService.Runtime {
             fullContentCacheDays: fullContentCacheDays,
             fullContentURLPrefixEnabled: fullContentURLPrefixEnabled,
             fullContentURLPrefix: fullContentURLPrefix,
+            googlebotFullContentFallbackEnabled: googlebotFullContentFallbackEnabled,
             feedSortMode: feedSortMode.rawValue,
             appFontFamily: appFontFamily.rawValue,
             targetLanguage: targetLanguage.rawValue,
@@ -1075,6 +1083,9 @@ class AppStore: AIService.Runtime {
         }
         if let prefix = payload.fullContentURLPrefix {
             fullContentURLPrefix = prefix
+        }
+        if let gb = payload.googlebotFullContentFallbackEnabled {
+            googlebotFullContentFallbackEnabled = gb
         }
         if let fam = payload.appFontFamily, let f = AppFontFamily(rawValue: fam) {
             appFontFamily = f
@@ -2374,8 +2385,13 @@ class AppStore: AIService.Runtime {
     func articleBlacklistReason(for article: Article) -> String? {
         let hits = articleBlacklistMatchedTerms(article)
         guard !hits.isEmpty else { return nil }
-        let words = hits.prefix(4).joined(separator: "、")
-        return "黑名单：" + words + (article.isRead ? " · 已自动标已读" : "")
+        // 用「」标出关键词，避免 $ 等符号被当成装饰
+        let quoted = hits.prefix(4).map { "「\($0)」" }.joined(separator: "、")
+        var s = "黑名单命中" + quoted
+        if article.isRead {
+            s += " · 已自动标已读"
+        }
+        return s
     }
 
     /// 将命中文章黑名单的条目标为已读
@@ -4123,7 +4139,11 @@ class AppStore: AIService.Runtime {
         }
         let task = Task<Article, Error> { @MainActor in
             let fetchURL = self.fullContentFetchURL(for: article)
-            let result = try await ArticleContentFetcher.fetchFullContent(from: fetchURL, forceReload: force)
+            let result = try await ArticleContentFetcher.fetchFullContent(
+                from: fetchURL,
+                forceReload: force,
+                allowGooglebotFallback: self.googlebotFullContentFallbackEnabled
+            )
             OfflineCache.persistArticleBody(link: article.link, html: result.contentHTML)
             if let i = self.feeds.firstIndex(where: { $0.id == article.feedID }),
                let j = self.feeds[i].articles.firstIndex(where: { $0.id == article.id }) {
@@ -4427,8 +4447,9 @@ class AppStore: AIService.Runtime {
             wifiPrefetchFullContent: wifiPrefetchFullContent,
             wifiPrefetchMaxArticles: wifiPrefetchMaxArticles,
             wifiPrefetchUnreadOnly: wifiPrefetchUnreadOnly,
-fullContentURLPrefixEnabled: fullContentURLPrefixEnabled,
+            fullContentURLPrefixEnabled: fullContentURLPrefixEnabled,
             fullContentURLPrefix: fullContentURLPrefix,
+            googlebotFullContentFallbackEnabled: googlebotFullContentFallbackEnabled,
             globalSummaryPresetID: globalSummaryPresetID,
             summaryPromptPresets: summaryPromptPresets,
             smartInterestFilterEnabled: smartInterestFilterEnabled,
@@ -4498,6 +4519,7 @@ fullContentURLPrefixEnabled: fullContentURLPrefixEnabled,
         wifiPrefetchUnreadOnly = s.wifiPrefetchUnreadOnly
         fullContentURLPrefixEnabled = s.fullContentURLPrefixEnabled
         fullContentURLPrefix = s.fullContentURLPrefix
+        googlebotFullContentFallbackEnabled = s.googlebotFullContentFallbackEnabled
         globalSummaryPresetID = s.globalSummaryPresetID
         summaryPromptPresets = s.summaryPromptPresets
         ensureSummaryPromptPresets()

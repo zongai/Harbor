@@ -273,6 +273,19 @@ struct SubscriptionFullContentSettingsView: View {
         @Bindable var settings = store.settings
         Form {
             Section {
+                Toggle(isOn: $settings.googlebotFullContentFallbackEnabled) {
+                    Label("Googlebot 回退", systemImage: "antenna.radiowaves.left.and.right")
+                }
+                .onChange(of: store.googlebotFullContentFallbackEnabled) { _, _ in
+                    store.persistSettings()
+                }
+            } header: {
+                Text("抓取增强")
+            } footer: {
+                Text("默认关闭。开启后：先用浏览器身份抓取；若正文过短或请求失败（非 Cloudflare 人机页），再以 Googlebot 身份重试一次。对部分向搜索引擎放行全文的站点有帮助，不能绕过强人机验证；请自行评估目标站服务条款。")
+            }
+
+            Section {
                 Toggle(isOn: $settings.fullContentURLPrefixEnabled) {
                     Label("全文 URL 前缀", systemImage: "link.badge.plus")
                 }
@@ -290,11 +303,11 @@ struct SubscriptionFullContentSettingsView: View {
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             } header: {
-                Text("全文获取")
+                Text("全文 URL 前缀")
             } footer: {
                 Text(store.fullContentURLPrefixEnabled
                      ? "在订阅列表对源左滑/长按「开启全文 URL 前缀」才会对该源生效；缓存仍按原始链接。"
-                     : "开启后可填写前缀（如 archive.is），再在订阅列表对指定源启用。")
+                     : "开启后可填写前缀（如 archive.is / 自建 13ft），再在订阅列表对指定源启用。")
             }
             .animation(.easeInOut(duration: 0.2), value: store.fullContentURLPrefixEnabled)
         }
