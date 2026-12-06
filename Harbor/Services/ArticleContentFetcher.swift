@@ -260,9 +260,9 @@ enum ArticleContentFetcher {
         return Result(title: extracted.title, contentHTML: extracted.content, textLength: plainLen)
     }
 
-    /// 图表站正文缺图：oEmbed 缩略图 + 页内 meta/JSON-LD；已有图时仍升级 Shareable 裁切版
+    /// 图表站正文缺图：oEmbed 缩略图 + 页内 meta/JSON-LD；已有 Shareable 时尝试升级为已验证完整图
     private static func supplementChartImages(content: String, pageURL: URL, pageHTML: String? = nil) async -> String {
-        var work = upgradeShareableImagesInHTML(content)
+        var work = await upgradeShareableImagesInHTML(content)
         let hasImg = work.lowercased().components(separatedBy: "<img").count - 1 >= 1
         // 已有非裁切图则不再注入
         if hasImg {
@@ -272,7 +272,7 @@ enum ArticleContentFetcher {
         }
         if let pageHTML, !pageHTML.isEmpty {
             work = ensureChartImages(work, pageHTML: pageHTML, baseURL: pageURL)
-            work = upgradeShareableImagesInHTML(work)
+            work = await upgradeShareableImagesInHTML(work)
             if work.lowercased().components(separatedBy: "<img").count - 1 >= 1 {
                 let srcs = imageSrcs(in: work)
                 if !srcs.allSatisfy({ isShareableCroppedImage($0) }) {
@@ -281,12 +281,13 @@ enum ArticleContentFetcher {
             }
         }
         if let thumb = await fetchOEmbedThumbnail(pageURL: pageURL) {
-            let full = preferFullChartImageURL(thumb)
-            return "<p><img src=\"\(full)\" alt=\"\"></p>\n" + work
+            let resolved = await resolveFullChartImageURL(thumb)
+            return "<p><img src=\"\(resolved)\" alt=\"\"></p>\n" + work
         }
-        // 再试一次 WP，只取特色图字段（已优先完整非 Shareable）
+        // 再试一次 WP 特色图（可能仍是 Shareable，但至少保证有图）
         if let featured = await fetchWordPressFeaturedOnly(pageURL: pageURL) {
-            return "<p><img src=\"\(featured)\" alt=\"\"></p>\n" + work
+            let resolved = await resolveFullChartImageURL(featured)
+            return "<p><img src=\"\(resolved)\" alt=\"\"></p>\n" + work
         }
         return work
     }
@@ -997,17 +998,14 @@ enum ArticleContentFetcher {
             let k = imageDedupeKey(s)
             if !k.isEmpty { seen.insert(k) }
         }
-        // 优先完整图：非 Shareable 裁切版排前面；必要时把 _Shareable 改写为完整文件名
+        // 仅注入页面上真实出现的 URL；Shareable→完整图 的探测升级在 async 路径完成
         let ranked = candidates.map { raw -> (url: String, score: Int) in
-            var abs: String = {
+            let abs: String = {
                 if raw.hasPrefix("//") { return "https:" + raw }
                 if raw.hasPrefix("http") { return raw }
                 return URL(string: raw, relativeTo: baseURL)?.absoluteString ?? raw
             }()
-            abs = preferFullChartImageURL(abs)
-            // 无 tag 时用空 tag 打分（主要靠 URL 本身的 shareable / 尺寸特征）
-            let score = imageQualityScore(tag: "", src: abs)
-            return (abs, score)
+            return (abs, imageQualityScore(tag: "", src: abs))
         }
         .sorted { $0.score > $1.score }
 
@@ -1434,18 +1432,17 @@ enum ArticleContentFetcher {
         ])
         work = truncateArticleTail(work)
         // 图表站：再提升一次懒加载 / 锚点大图，避免只剩模糊占位
+        // Shareable→完整图 的网络验证在 async 路径（supplement / WP）里做，此处不盲改
         work = promoteLazyAndSrcsetImages(work)
         work = promoteAnchoredFullImages(work)
         work = promotePictureSourceImages(work)
-        // 把正文里残留的 _Shareable 裁切图改写为完整图 URL
-        work = upgradeShareableImagesInHTML(work)
         let textLen = HTMLUtils.stripTags(work).trimmingCharacters(in: .whitespacesAndNewlines).count
         let imgCount = work.lowercased().components(separatedBy: "<img").count - 1
         return (textLen >= 80 || imgCount >= 1) ? work : html
     }
 
-    /// 将 HTML 中 img 的 Shareable 裁切 src 改写为完整图
-    private static func upgradeShareableImagesInHTML(_ html: String) -> String {
+    /// 将 HTML 中 img 的 Shareable 裁切 src 升级为已验证可访问的完整图；验证失败则保留原 src
+    private static func upgradeShareableImagesInHTML(_ html: String) async -> String {
         guard let regex = try? NSRegularExpression(pattern: #"<img\b[^>]*>"#, options: .caseInsensitive) else {
             return html
         }
@@ -1456,7 +1453,7 @@ enum ArticleContentFetcher {
             guard let r = Range(m.range, in: result) else { continue }
             let tag = String(result[r])
             guard let src = imageSrc(from: tag), isShareableCroppedImage(src) else { continue }
-            let full = preferFullChartImageURL(src)
+            let full = await resolveFullChartImageURL(src)
             guard full != src else { continue }
             var out = tag
             if let re = try? NSRegularExpression(pattern: #"\s+src=["'][^"']*["']"#, options: .caseInsensitive) {
@@ -2141,24 +2138,60 @@ enum ArticleContentFetcher {
         return false
     }
 
-    /// 尝试把 Shareable 裁切图 URL 还原为完整图（去掉 `_Shareable` / `-Shareable` 后缀）
-    private static func preferFullChartImageURL(_ src: String) -> String {
-        guard isShareableCroppedImage(src) else { return src }
-        var path = src
-        // Foo_Shareable.webp → Foo.webp；Foo-Shareable-2.webp → Foo.webp
+    /// 仅生成候选完整图 URL（去掉 `_Shareable` / `-Shareable` 后缀），不保证可访问
+    /// 例：Foo_Shareable-1.webp → Foo.webp
+    private static func candidateFullChartImageURL(_ src: String) -> String? {
+        guard isShareableCroppedImage(src) else { return nil }
         let patterns = [
             #"(?i)[_-]shareable(?:[-_]?\d+)?(?=\.(?:webp|jpe?g|png|gif))"#,
             #"(?i)[_-]share(?:[-_]?\d+)?(?=\.(?:webp|jpe?g|png|gif))"#
         ]
         for pat in patterns {
             if let re = try? NSRegularExpression(pattern: pat, options: []) {
-                let range = NSRange(location: 0, length: (path as NSString).length)
-                let rewritten = re.stringByReplacingMatches(in: path, range: range, withTemplate: "")
-                if rewritten != path, rewritten.lowercased().hasPrefix("http") {
+                let range = NSRange(location: 0, length: (src as NSString).length)
+                let rewritten = re.stringByReplacingMatches(in: src, range: range, withTemplate: "")
+                if rewritten != src, rewritten.lowercased().hasPrefix("http") {
                     return rewritten
                 }
             }
         }
+        return nil
+    }
+
+    /// 同步路径保留原 URL，避免把可访问的 Shareable 改写成 404（部分文章只有 Shareable 公网文件）
+    private static func preferFullChartImageURL(_ src: String) -> String {
+        src
+    }
+
+    /// 探测完整图是否可访问：有则用完整图，没有（404/失败）才保留裁剪的 Shareable
+    private static func resolveFullChartImageURL(_ src: String) async -> String {
+        guard let candidate = candidateFullChartImageURL(src), candidate != src else { return src }
+        guard let url = URL(string: candidate) else { return src }
+        let ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+        // 1) HEAD
+        do {
+            var head = URLRequest(url: url, timeoutInterval: 6)
+            head.httpMethod = "HEAD"
+            head.setValue(ua, forHTTPHeaderField: "User-Agent")
+            head.setValue("image/webp,image/apng,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
+            let (_, response) = try await URLSession.shared.data(for: head)
+            if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+                return candidate
+            }
+        } catch { /* 继续试 GET */ }
+        // 2) 部分 CDN 拒 HEAD：用 Range GET 探活
+        do {
+            var get = URLRequest(url: url, timeoutInterval: 8)
+            get.httpMethod = "GET"
+            get.setValue(ua, forHTTPHeaderField: "User-Agent")
+            get.setValue("image/webp,image/apng,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
+            get.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+            let (_, response) = try await URLSession.shared.data(for: get)
+            if let http = response as? HTTPURLResponse,
+               (200...299).contains(http.statusCode) || http.statusCode == 206 {
+                return candidate
+            }
+        } catch { /* 回退裁剪图 */ }
         return src
     }
 
@@ -2440,12 +2473,13 @@ enum ArticleContentFetcher {
             var cleaned = cleanContentHTML(contentHTML, baseURL: pageURL)
             if isWordPressChartHost(pageURL.host) {
                 cleaned = sanitizeVisualCapitalistBody(cleaned)
-                cleaned = upgradeShareableImagesInHTML(cleaned)
+                cleaned = await upgradeShareableImagesInHTML(cleaned)
                 cleaned = dedupeArticleImages(cleaned)
-                // 仍无图时，用 featured / jetpack 图兜底（已优先完整非 Shareable）
+                // 仍无图时，用 featured / jetpack 图兜底（验证完整图，失败保留 Shareable）
                 let imgs = cleaned.lowercased().components(separatedBy: "<img").count - 1
                 if imgs < 1, let featured = featuredImageURL(fromWordPress: obj) {
-                    cleaned = "<p><img src=\"\(featured)\" alt=\"\"></p>\n" + cleaned
+                    let resolved = await resolveFullChartImageURL(featured)
+                    cleaned = "<p><img src=\"\(resolved)\" alt=\"\"></p>\n" + cleaned
                 }
             }
             let len = HTMLUtils.stripTags(cleaned).count
@@ -2490,9 +2524,9 @@ enum ArticleContentFetcher {
             candidates.append(url)
         }
         guard !candidates.isEmpty else { return nil }
-        // 优先完整长图：改写 Shareable → 完整文件名，再按质量分排序
+        // 只在 API 返回的真实 URL 中选，不在此处合成可能 404 的去后缀路径；
+        // 完整图升级由 async resolveFullChartImageURL 负责探测。
         let ranked = candidates
-            .map { preferFullChartImageURL($0) }
             .map { (url: $0, score: imageQualityScore(tag: "", src: $0)) }
             .sorted { $0.score > $1.score }
         return ranked.first?.url
