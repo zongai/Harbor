@@ -1,7 +1,7 @@
 {
   "apps": [
     {
-      "file": "Harbor-1.3-131-build221-main.ipa",
+      "file": "Harbor-1.3-132-build222-main.ipa",
       "bundleIdentifier": "com.example.Harbor",
       "name": "Harbor",
       "developerName": "zongai",
@@ -10,11 +10,11 @@
       "iconURL": "https://raw.githubusercontent.com/zongai/zoo/refs/heads/main/Harbor.png",
       "banner": "https://raw.githubusercontent.com/zongai/zoo/refs/heads/main/banner.png",
       "tintColor": "3478F6",
-      "version": "1.3.131",
+      "version": "1.3.132",
       "versionDate": "2026-12-06",
-      "versionDescription": "v1.3-131 (build 221)：Visual Capitalist 等图表优先完整图（探测存在才用），否则保留 Shareable 裁切图；阅读页加载同步尝试完整图。",
+      "versionDescription": "v1.3-132 (build 222)：全文配图去重——正文已有图不再注入 oEmbed/特色图；Shareable 与完整图归一去重，避免重复显示。",
       "minOSVersion": "17.0",
-      "size": 5563370
+      "size": 5561600
     }
   ]
 }
