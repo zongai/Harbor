@@ -1714,10 +1714,15 @@ struct DownsampledArticleImage: View {
         loadFailed = true
     }
 
-    /// Photon CDN / Substack CDN 与源站互备，提高配图可达性
+    /// Photon CDN / Substack CDN 与源站互备；Shareable 裁切图优先尝试完整图
     private static func imageURLCandidates(for url: URL) -> [URL] {
-        var list: [URL] = [url]
+        var list: [URL] = []
         let s = url.absoluteString
+        // Visual Capitalist 等：Shareable / -share 裁切图优先尝试去后缀完整图（1200×1131 vs 1200×675）
+        if let full = Self.fullChartCandidateURL(from: s), full != s, let fullURL = URL(string: full) {
+            list.append(fullURL)
+        }
+        list.append(url)
         // i0.wp.com/www.example.com/path?ssl=1 → https://www.example.com/path
         if let host = url.host?.lowercased(), host.hasSuffix(".wp.com") || host == "wp.com" {
             var path = url.path
@@ -1726,6 +1731,11 @@ struct DownsampledArticleImage: View {
             if path.contains("wp-content/") || path.contains(".") {
                 if let origin = URL(string: "https://\(path)") {
                     list.append(origin)
+                    if let full = Self.fullChartCandidateURL(from: origin.absoluteString),
+                       full != origin.absoluteString,
+                       let fullURL = URL(string: full) {
+                        list.insert(fullURL, at: 0)
+                    }
                 }
                 // 也尝试去掉 query 的 photon 原链
                 if var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
@@ -1742,6 +1752,12 @@ struct DownsampledArticleImage: View {
             if let photon = URL(string: "https://i0.wp.com/\(stripped)") {
                 list.append(photon)
             }
+            if let full = Self.fullChartCandidateURL(from: s), full != s {
+                let fullStripped = full.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "")
+                if let photonFull = URL(string: "https://i0.wp.com/\(fullStripped)") {
+                    list.insert(photonFull, at: min(1, list.count))
+                }
+            }
         }
         // Substack CDN：路径末尾嵌套了 percent-encoded 原图 URL，作备用
         if let host = url.host?.lowercased(), host.contains("substackcdn.com") || host.contains("substack.com") {
@@ -1753,6 +1769,29 @@ struct DownsampledArticleImage: View {
         // 去重保序
         var seen = Set<String>()
         return list.filter { seen.insert($0.absoluteString).inserted }
+    }
+
+    /// 从 Shareable / -share 裁切 URL 推导完整图候选（不保证存在）
+    private static func fullChartCandidateURL(from src: String) -> String? {
+        let lower = src.lowercased()
+        let isShare = lower.contains("_shareable") || lower.contains("-shareable")
+            || lower.contains("_share.") || lower.contains("-share.")
+            || lower.contains("shareable.webp") || lower.contains("shareable.jpg")
+            || lower.contains("shareable.png") || lower.contains("shareable.jpeg")
+        guard isShare else { return nil }
+        let patterns = [
+            #"(?i)[_-]shareable(?:[-_]?\d+)?(?=\.(?:webp|jpe?g|png|gif))"#,
+            #"(?i)[_-]share(?:[-_]?\d+)?(?=\.(?:webp|jpe?g|png|gif))"#
+        ]
+        for pat in patterns {
+            guard let re = try? NSRegularExpression(pattern: pat) else { continue }
+            let range = NSRange(location: 0, length: (src as NSString).length)
+            let rewritten = re.stringByReplacingMatches(in: src, range: range, withTemplate: "")
+            if rewritten != src, rewritten.lowercased().hasPrefix("http") {
+                return rewritten
+            }
+        }
+        return nil
     }
 
     /// `…/image/fetch/…/https%3A%2F%2Fsubstack-post-media.s3…` → 解码后的原图
