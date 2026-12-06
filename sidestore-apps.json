@@ -1,7 +1,7 @@
 {
   "apps": [
     {
-      "file": "Harbor-1.3-130-build220-main.ipa",
+      "file": "Harbor-1.3-131-build221-main.ipa",
       "bundleIdentifier": "com.example.Harbor",
       "name": "Harbor",
       "developerName": "zongai",
@@ -10,11 +10,11 @@
       "iconURL": "https://raw.githubusercontent.com/zongai/zoo/refs/heads/main/Harbor.png",
       "banner": "https://raw.githubusercontent.com/zongai/zoo/refs/heads/main/banner.png",
       "tintColor": "3478F6",
-      "version": "1.3.130",
-      "versionDate": "2026-12-02",
-      "versionDescription": "v1.3-130 (build 220)：Visual Capitalist 等优先完整长图（避开 Shareable 裁切）；可选 Googlebot 全文回退；文章黑名单列表明确显示命中关键词。",
+      "version": "1.3.131",
+      "versionDate": "2026-12-06",
+      "versionDescription": "v1.3-131 (build 221)：Visual Capitalist 等图表优先完整图（探测存在才用），否则保留 Shareable 裁切图；阅读页加载同步尝试完整图。",
       "minOSVersion": "17.0",
-      "size": 5556905
+      "size": 5563370
     }
   ]
 }
