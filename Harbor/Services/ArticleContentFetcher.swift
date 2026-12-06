@@ -260,34 +260,29 @@ enum ArticleContentFetcher {
         return Result(title: extracted.title, contentHTML: extracted.content, textLength: plainLen)
     }
 
-    /// 图表站正文缺图：oEmbed 缩略图 + 页内 meta/JSON-LD；已有 Shareable 时尝试升级为已验证完整图
+    /// 图表站正文缺图：oEmbed / 页内 meta 兜底；已有任意配图则只升级 Shareable，绝不再前置重复图
     private static func supplementChartImages(content: String, pageURL: URL, pageHTML: String? = nil) async -> String {
         var work = await upgradeShareableImagesInHTML(content)
-        let hasImg = work.lowercased().components(separatedBy: "<img").count - 1 >= 1
-        // 已有非裁切图则不再注入
-        if hasImg {
-            let srcs = imageSrcs(in: work)
-            let onlyShareable = srcs.allSatisfy { isShareableCroppedImage($0) }
-            if !onlyShareable { return work }
+        work = dedupeArticleImages(work)
+        // 已有配图：只做 Shareable→完整图升级与去重，不再注入 oEmbed / 特色图
+        if work.lowercased().components(separatedBy: "<img").count - 1 >= 1 {
+            return work
         }
         if let pageHTML, !pageHTML.isEmpty {
             work = ensureChartImages(work, pageHTML: pageHTML, baseURL: pageURL)
             work = await upgradeShareableImagesInHTML(work)
+            work = dedupeArticleImages(work)
             if work.lowercased().components(separatedBy: "<img").count - 1 >= 1 {
-                let srcs = imageSrcs(in: work)
-                if !srcs.allSatisfy({ isShareableCroppedImage($0) }) {
-                    return work
-                }
+                return work
             }
         }
         if let thumb = await fetchOEmbedThumbnail(pageURL: pageURL) {
             let resolved = await resolveFullChartImageURL(thumb)
-            return "<p><img src=\"\(resolved)\" alt=\"\"></p>\n" + work
+            return dedupeArticleImages("<p><img src=\"\(resolved)\" alt=\"\"></p>\n" + work)
         }
-        // 再试一次 WP 特色图（可能仍是 Shareable，但至少保证有图）
         if let featured = await fetchWordPressFeaturedOnly(pageURL: pageURL) {
             let resolved = await resolveFullChartImageURL(featured)
-            return "<p><img src=\"\(resolved)\" alt=\"\"></p>\n" + work
+            return dedupeArticleImages("<p><img src=\"\(resolved)\" alt=\"\"></p>\n" + work)
         }
         return work
     }
@@ -1009,6 +1004,8 @@ enum ArticleContentFetcher {
         }
         .sorted { $0.score > $1.score }
 
+        // 正文已有图时不再注入（避免与正文主图重复）；仅缺图时补最多 1 张主图
+        guard existingCount < 1 else { return work }
         var inject: [String] = []
         for item in ranked {
             let abs = item.url
@@ -1016,7 +1013,7 @@ enum ArticleContentFetcher {
             guard !key.isEmpty, !seen.contains(key) else { continue }
             seen.insert(key)
             inject.append("<p><img src=\"\(abs)\" alt=\"\"></p>")
-            if inject.count >= (existingCount >= 1 ? 2 : 5) { break }
+            if inject.count >= 1 { break }
         }
         guard !inject.isEmpty else { return work }
         return inject.joined(separator: "\n") + "\n" + work
@@ -2104,7 +2101,7 @@ enum ArticleContentFetcher {
         }
     }
 
-    /// 归一化后用于判重：去 query、去 WP 尺寸后缀 -300x200 / -scaled
+    /// 归一化后用于判重：去 query、WP 尺寸后缀、Shareable/-share 社交裁切后缀（与完整图视为同一张）
     private static func imageDedupeKey(_ src: String) -> String {
         guard var url = URL(string: src) else {
             return src.lowercased()
@@ -2123,6 +2120,17 @@ enum ArticleContentFetcher {
         )
         path = path.replacingOccurrences(of: "-scaled", with: "")
         path = path.replacingOccurrences(of: "-rotated", with: "")
+        // Shareable / -share / -share-1 与完整图同一逻辑图
+        path = path.replacingOccurrences(
+            of: #"[_-]shareable(?:[-_]?\d+)?(?=\.)"#,
+            with: "",
+            options: .regularExpression
+        )
+        path = path.replacingOccurrences(
+            of: #"[_-]share(?:[-_]?\d+)?(?=\.)"#,
+            with: "",
+            options: .regularExpression
+        )
         return (url.host?.lowercased() ?? "") + path
     }
 
