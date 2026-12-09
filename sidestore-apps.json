@@ -1,7 +1,7 @@
 {
   "apps": [
     {
-      "file": "Harbor-1.3-132-build222-main.ipa",
+      "file": "Harbor-1.3-133-build223-main.ipa",
       "bundleIdentifier": "com.example.Harbor",
       "name": "Harbor",
       "developerName": "zongai",
@@ -10,11 +10,11 @@
       "iconURL": "https://raw.githubusercontent.com/zongai/zoo/refs/heads/main/Harbor.png",
       "banner": "https://raw.githubusercontent.com/zongai/zoo/refs/heads/main/banner.png",
       "tintColor": "3478F6",
-      "version": "1.3.132",
-      "versionDate": "2026-12-06",
-      "versionDescription": "v1.3-132 (build 222)：全文配图去重——正文已有图不再注入 oEmbed/特色图；Shareable 与完整图归一去重，避免重复显示。",
+      "version": "1.3.133",
+      "versionDate": "2026-12-09",
+      "versionDescription": "v1.3-133 (build 223)：多源刷新降卡顿；AI 对话不自动滚动；VC 完整图与 Voronoi 推广清理。",
       "minOSVersion": "17.0",
-      "size": 5561600
+      "size": 5564777
     }
   ]
 }
