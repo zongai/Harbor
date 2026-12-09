@@ -1718,9 +1718,11 @@ struct DownsampledArticleImage: View {
     private static func imageURLCandidates(for url: URL) -> [URL] {
         var list: [URL] = []
         let s = url.absoluteString
-        // Visual Capitalist 等：Shareable / -share 裁切图优先尝试去后缀完整图（1200×1131 vs 1200×675）
-        if let full = Self.fullChartCandidateURL(from: s), full != s, let fullURL = URL(string: full) {
-            list.append(fullURL)
+        // Visual Capitalist 等：Shareable / -share 裁切图优先尝试去后缀完整图（含扩展名变体）
+        for full in Self.fullChartCandidateURLs(from: s) {
+            if full != s, let fullURL = URL(string: full) {
+                list.append(fullURL)
+            }
         }
         list.append(url)
         // i0.wp.com/www.example.com/path?ssl=1 → https://www.example.com/path
@@ -1773,25 +1775,46 @@ struct DownsampledArticleImage: View {
 
     /// 从 Shareable / -share 裁切 URL 推导完整图候选（不保证存在）
     private static func fullChartCandidateURL(from src: String) -> String? {
+        fullChartCandidateURLs(from: src).first
+    }
+
+    /// Shareable / -share / _shareable_Sep24 → 完整图候选（含 webp↔jpg）
+    private static func fullChartCandidateURLs(from src: String) -> [String] {
         let lower = src.lowercased()
         let isShare = lower.contains("_shareable") || lower.contains("-shareable")
             || lower.contains("_share.") || lower.contains("-share.")
             || lower.contains("shareable.webp") || lower.contains("shareable.jpg")
             || lower.contains("shareable.png") || lower.contains("shareable.jpeg")
-        guard isShare else { return nil }
+        guard isShare else { return [] }
         let patterns = [
-            #"(?i)[_-]shareable(?:[-_]?\d+)?(?=\.(?:webp|jpe?g|png|gif))"#,
-            #"(?i)[_-]share(?:[-_]?\d+)?(?=\.(?:webp|jpe?g|png|gif))"#
+            #"(?i)[_-]shareable[a-z0-9_-]*(?=\.(?:webp|jpe?g|png|gif))"#,
+            #"(?i)[_-]share(?=\.(?:webp|jpe?g|png|gif))"#
         ]
+        var bases: [String] = []
         for pat in patterns {
             guard let re = try? NSRegularExpression(pattern: pat) else { continue }
             let range = NSRange(location: 0, length: (src as NSString).length)
             let rewritten = re.stringByReplacingMatches(in: src, range: range, withTemplate: "")
             if rewritten != src, rewritten.lowercased().hasPrefix("http") {
-                return rewritten
+                bases.append(rewritten)
             }
         }
-        return nil
+        var out: [String] = []
+        var seen = Set<String>()
+        for b in bases {
+            for u in [b] + alternateExts(b) {
+                if seen.insert(u).inserted { out.append(u) }
+            }
+        }
+        return out
+    }
+
+    private static func alternateExts(_ url: String) -> [String] {
+        let lower = url.lowercased()
+        guard let dot = lower.lastIndex(of: ".") else { return [] }
+        let base = String(url[..<dot])
+        let cur = String(lower[lower.index(after: dot)...])
+        return ["webp", "jpg", "jpeg", "png"].filter { $0 != cur }.map { base + "." + $0 }
     }
 
     /// `…/image/fetch/…/https%3A%2F%2Fsubstack-post-media.s3…` → 解码后的原图
