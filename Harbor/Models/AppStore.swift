@@ -2065,7 +2065,8 @@ class AppStore: AIService.Runtime {
         preParsedArticles: [Article]? = nil,
         feedID: UUID,
         urlStr: String,
-        persist: Bool = true
+        persist: Bool = true,
+        deferInterestScoring: Bool = false
     ) {
         // 刷新过程中禁用隐式动画，避免列表因未读数/排序变化而“自动展开/折叠”
         var transaction = Transaction()
@@ -2076,7 +2077,8 @@ class AppStore: AIService.Runtime {
                 preParsedArticles: preParsedArticles,
                 feedID: feedID,
                 urlStr: urlStr,
-                persist: persist
+                persist: persist,
+                deferInterestScoring: deferInterestScoring
             )
         }
     }
@@ -2086,7 +2088,8 @@ class AppStore: AIService.Runtime {
         preParsedArticles: [Article]?,
         feedID: UUID,
         urlStr: String,
-        persist: Bool
+        persist: Bool,
+        deferInterestScoring: Bool = false
     ) {
         // 并发刷新时 idx 可能过期，始终按 feedID 重定位
         guard let idx = feeds.firstIndex(where: { $0.id == feedID }) else { return }
@@ -2155,7 +2158,8 @@ class AppStore: AIService.Runtime {
                 }
             }
         }
-        if smartInterestFilterEnabled {
+        // 全量刷新时延后兴趣打分，避免每源一次全表扫描卡顿
+        if smartInterestFilterEnabled, !deferInterestScoring {
             applyInterestScoring(toFeed: feedID)
         }
         if persist {
@@ -2220,6 +2224,8 @@ class AppStore: AIService.Runtime {
         let limit = max(1, FeedRefreshService.HTTP.refreshConcurrency)
         var completed = 0
         var cancelled = false
+        var interestDirty: Set<UUID> = []
+        var lastProgressFlush = Date.distantPast
         // 滑动窗口：完成一个立刻补一个，减少「整批被最慢源拖住」
         await withTaskGroup(of: (UUID, String, Result<FeedRefreshService.ParsedFeedPayload, Error>).self) { group in
             var nextIndex = 0
@@ -2266,8 +2272,13 @@ class AppStore: AIService.Runtime {
                     break
                 }
                 completed += 1
-                refreshProgressCurrent = completed
-                refreshProgressTitle = title
+                // 进度条节流：约 120ms 或最后一项才刷新文案，减少列表重绘
+                let now = Date()
+                if completed >= snapshot.count || now.timeIntervalSince(lastProgressFlush) >= 0.12 {
+                    refreshProgressCurrent = completed
+                    refreshProgressTitle = title
+                    lastProgressFlush = now
+                }
                 switch outcome {
                 case .success(let payload):
                     if payload.notModified {
@@ -2281,8 +2292,10 @@ class AppStore: AIService.Runtime {
                             preParsedArticles: payload.articles,
                             feedID: id,
                             urlStr: feeds.first(where: { $0.id == id })?.url ?? "",
-                            persist: false
+                            persist: false,
+                            deferInterestScoring: true
                         )
+                        interestDirty.insert(id)
                         if payload.upgradedToHTTPS,
                            let i = feeds.firstIndex(where: { $0.id == id }) {
                             feeds[i].url = payload.resolvedURL.absoluteString
@@ -2302,8 +2315,10 @@ class AppStore: AIService.Runtime {
                             preParsedArticles: articles,
                             feedID: id,
                             urlStr: urlStr,
-                            persist: false
+                            persist: false,
+                            deferInterestScoring: true
                         )
+                        interestDirty.insert(id)
                         let detail = Self.friendlyNetworkError(error)
                         let reason = "已用本地缓存（\(detail)）"
                         setFeedRefreshError(id, reason: reason, persist: false)
@@ -2314,9 +2329,20 @@ class AppStore: AIService.Runtime {
                         failures.append("「\(title)」：\(reason)")
                     }
                 }
+                // 每处理几个源让出主线程一帧，避免连点/滑动卡顿
+                if completed % 3 == 0 {
+                    await Task.yield()
+                }
                 if !cancelled {
                     spawnAvailable()
                 }
+            }
+        }
+        // 统一兴趣打分（仅有更新的源）
+        if smartInterestFilterEnabled, session == refreshSessionID {
+            for (i, fid) in interestDirty.enumerated() {
+                applyInterestScoring(toFeed: fid)
+                if i % 4 == 3 { await Task.yield() }
             }
         }
         // 全部源刷新完后统一落盘，避免每源写一次磁盘

@@ -205,17 +205,14 @@ struct AIChatDetailView: View {
                         guard inputFocused, abs(newY - oldY) > 12 else { return }
                         inputFocused = false
                     }
-                    .onChange(of: conv.messages.count) { _, _ in
-                        DispatchQueue.main.async {
-                            withAnimation(.easeOut(duration: 0.2)) {
-                                proxy.scrollTo("bottom", anchor: .bottom)
-                            }
-                        }
-                    }
+                    // AI 回复与消息列表变化均不自动滚动，由用户手动浏览
+                    // 仅在用户刚发送、出现「正在回复」时轻微贴到底，便于看到进度
                     .onChange(of: isSending) { _, sending in
                         if sending {
                             DispatchQueue.main.async {
-                                proxy.scrollTo("sending", anchor: .bottom)
+                                withAnimation(.easeOut(duration: 0.2)) {
+                                    proxy.scrollTo("sending", anchor: .bottom)
+                                }
                             }
                         }
                     }

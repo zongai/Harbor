@@ -1427,15 +1427,85 @@ enum ArticleContentFetcher {
             "wp-block-jetpack-subscriptions", "post-footer",
             "jetpack_subscription_widget", "wp-block-jetpack-email"
         ])
+        work = stripVoronoiPromo(work)
         work = truncateArticleTail(work)
         // 图表站：再提升一次懒加载 / 锚点大图，避免只剩模糊占位
         // Shareable→完整图 的网络验证在 async 路径（supplement / WP）里做，此处不盲改
         work = promoteLazyAndSrcsetImages(work)
         work = promoteAnchoredFullImages(work)
         work = promotePictureSourceImages(work)
+        work = stripVoronoiPromo(work)
         let textLen = HTMLUtils.stripTags(work).trimmingCharacters(in: .whitespacesAndNewlines).count
         let imgCount = work.lowercased().components(separatedBy: "<img").count - 1
         return (textLen >= 80 || imgCount >= 1) ? work : html
+    }
+
+    /// 去掉 Voronoi App 推广句及其紧前配图（如 “See more visualizations like this on the Voronoi app.”）
+    private static func stripVoronoiPromo(_ html: String) -> String {
+        var work = html
+        let lower = work.lowercased()
+        let hasVoronoiCue = lower.contains("voronoi")
+            || lower.contains("see more visualizations like this")
+            || lower.contains("voronoiapp.com")
+        let promoPatterns = [
+            // 整段含 Voronoi 推广文案的 p / div
+            #"(?is)<p\b[^>]*>[^<]{0,120}(?:See more visualizations like this[^<]{0,80}Voronoi|Continue reading on the free Voronoi|Explore (?:further )?on (?:the )?Voronoi|Download (?:the )?Voronoi|on the Voronoi app)[^<]{0,120}</p>\s*"#,
+            #"(?is)<div\b[^>]*>\s*(?:<p\b[^>]*>)?[^<]{0,80}(?:See more visualizations like this|Continue reading on the free Voronoi|on the Voronoi app)[\s\S]{0,400}?</div>\s*"#,
+            // 纯链接 CTA
+            #"(?is)<p\b[^>]*>\s*<a\b[^>]*href=["'][^"']*voronoiapp\.com[^"']*["'][^>]*>[\s\S]{0,200}?</a>\s*</p>\s*"#,
+            #"(?is)<a\b[^>]*href=["'][^"']*voronoiapp\.com[^"']*["'][^>]*>\s*See more visualizations[\s\S]{0,120}?</a>\s*"#
+        ]
+        var removedPromo = false
+        for pat in promoPatterns {
+            let next = work.replacingOccurrences(of: pat, with: "", options: .regularExpression)
+            if next != work { removedPromo = true }
+            work = next
+        }
+        // 残留短句
+        let nextPlain = work.replacingOccurrences(
+            of: #"(?is)See more visualizations like this on the Voronoi app\.?\s*"#,
+            with: "",
+            options: .regularExpression
+        ).replacingOccurrences(
+            of: #"(?is)Continue reading on the free Voronoi app\.?\s*"#,
+            with: "",
+            options: .regularExpression
+        )
+        if nextPlain != work { removedPromo = true }
+        work = nextPlain
+        // 仅当确实出现过 Voronoi 推广时，再去掉紧前「仅含一张图」的文末块，避免误删正文主图
+        if hasVoronoiCue || removedPromo {
+            work = stripTrailingImageOnlyBlocks(work, maxBlocks: 1)
+        }
+        return work
+    }
+
+    /// 去掉 HTML 末尾最多 maxBlocks 个「几乎只有一张图」的 p/figure（用于 CTA 前推广图）
+    private static func stripTrailingImageOnlyBlocks(_ html: String, maxBlocks: Int) -> String {
+        var work = html.trimmingCharacters(in: .whitespacesAndNewlines)
+        for _ in 0..<max(1, maxBlocks) {
+            let patterns = [
+                #"(?is)<figure\b[^>]*>[\s\S]{0,2500}?</figure>\s*$"#,
+                #"(?is)<p\b[^>]*>\s*(?:<a\b[^>]*>\s*)?<img\b[^>]*>\s*(?:</a>\s*)?</p>\s*$"#,
+                #"(?is)<p\b[^>]*>\s*<img\b[^>]*>\s*(?:<br\s*/?>\s*)?(?:<em\b[^>]*>[\s\S]{0,120}?</em>\s*)?</p>\s*$"#
+            ]
+            var removed = false
+            for pat in patterns {
+                guard let re = try? NSRegularExpression(pattern: pat) else { continue }
+                let ns = work as NSString
+                let range = NSRange(location: 0, length: ns.length)
+                guard let m = re.firstMatch(in: work, range: range), m.range.length > 0 else { continue }
+                // 仅当匹配贴在文末时裁掉
+                if m.range.location + m.range.length == ns.length {
+                    work = ns.substring(to: m.range.location)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    removed = true
+                    break
+                }
+            }
+            if !removed { break }
+        }
+        return work
     }
 
     /// 将 HTML 中 img 的 Shareable 裁切 src 升级为已验证可访问的完整图；验证失败则保留原 src
@@ -1621,6 +1691,12 @@ enum ArticleContentFetcher {
             "Sign up to our free newsletter",
             "If you found this post interesting",
             "Continue reading on the free Voronoi",
+            "See more visualizations like this on the Voronoi",
+            "See more visualizations like this",
+            "on the Voronoi app",
+            "Download the Voronoi",
+            "Explore further on Voronoi",
+            "voronoiapp.com",
             "Explore further",
             "More information",
             "Citation:",
@@ -1671,7 +1747,17 @@ enum ArticleContentFetcher {
                 if cut == nil || after < cut! { cut = after }
             }
         }
-        if let cut { return String(html[..<cut]) }
+        if let cut {
+            let prefix = String(html[..<cut])
+            // 截断点附近若是 Voronoi CTA，连同紧前一张图一并去掉
+            let back = html.index(cut, offsetBy: -180, limitedBy: html.startIndex) ?? html.startIndex
+            let forward = html.index(cut, offsetBy: 120, limitedBy: html.endIndex) ?? html.endIndex
+            let near = String(html[back..<forward]).lowercased()
+            if near.contains("voronoi") || near.contains("visualizations like this") {
+                return stripTrailingImageOnlyBlocks(prefix, maxBlocks: 1)
+            }
+            return prefix
+        }
         return html
     }
 
@@ -2120,21 +2206,21 @@ enum ArticleContentFetcher {
         )
         path = path.replacingOccurrences(of: "-scaled", with: "")
         path = path.replacingOccurrences(of: "-rotated", with: "")
-        // Shareable / -share / -share-1 与完整图同一逻辑图
+        // Shareable / -share / _shareable_Sep24 与完整图同一逻辑图
         path = path.replacingOccurrences(
-            of: #"[_-]shareable(?:[-_]?\d+)?(?=\.)"#,
+            of: #"[_-]shareable[a-z0-9_-]*(?=\.)"#,
             with: "",
             options: .regularExpression
         )
         path = path.replacingOccurrences(
-            of: #"[_-]share(?:[-_]?\d+)?(?=\.)"#,
+            of: #"[_-]share(?=\.)"#,
             with: "",
             options: .regularExpression
         )
         return (url.host?.lowercased() ?? "") + path
     }
 
-    /// Visual Capitalist 等站点把完整长图裁成横向分享图（`_Shareable` / `-Shareable`）
+    /// Visual Capitalist 等站点把完整长图裁成横向分享图（`_Shareable` / `-share` / `_shareable_Sep24`）
     private static func isShareableCroppedImage(_ src: String) -> Bool {
         let lower = src.lowercased()
         if lower.contains("_shareable") || lower.contains("-shareable") { return true }
@@ -2146,24 +2232,52 @@ enum ArticleContentFetcher {
         return false
     }
 
-    /// 仅生成候选完整图 URL（去掉 `_Shareable` / `-Shareable` 后缀），不保证可访问
-    /// 例：Foo_Shareable-1.webp → Foo.webp
-    private static func candidateFullChartImageURL(_ src: String) -> String? {
-        guard isShareableCroppedImage(src) else { return nil }
+    /// 生成候选完整图 URL 列表（去 Shareable 后缀；可选换扩展名），不保证可访问
+    /// 例：Foo_Shareable-1.webp → Foo.webp；Foo_shareable_Sep24.webp → Foo.webp；Foo-share.webp → Foo.webp
+    private static func candidateFullChartImageURLs(_ src: String) -> [String] {
+        guard isShareableCroppedImage(src) else { return [] }
         let patterns = [
-            #"(?i)[_-]shareable(?:[-_]?\d+)?(?=\.(?:webp|jpe?g|png|gif))"#,
-            #"(?i)[_-]share(?:[-_]?\d+)?(?=\.(?:webp|jpe?g|png|gif))"#
+            // _Shareable / -shareable / _shareable_Sep24 / -shareable1
+            #"(?i)[_-]shareable[a-z0-9_-]*(?=\.(?:webp|jpe?g|png|gif))"#,
+            // VCOC-…-share.webp（避免匹配 shared）
+            #"(?i)[_-]share(?=\.(?:webp|jpe?g|png|gif))"#
         ]
+        var bases: [String] = []
         for pat in patterns {
-            if let re = try? NSRegularExpression(pattern: pat, options: []) {
-                let range = NSRange(location: 0, length: (src as NSString).length)
-                let rewritten = re.stringByReplacingMatches(in: src, range: range, withTemplate: "")
-                if rewritten != src, rewritten.lowercased().hasPrefix("http") {
-                    return rewritten
-                }
+            guard let re = try? NSRegularExpression(pattern: pat, options: []) else { continue }
+            let range = NSRange(location: 0, length: (src as NSString).length)
+            let rewritten = re.stringByReplacingMatches(in: src, range: range, withTemplate: "")
+            if rewritten != src, rewritten.lowercased().hasPrefix("http") {
+                bases.append(rewritten)
             }
         }
-        return nil
+        // 去重并补充常见扩展名变体（webp↔jpg）
+        var out: [String] = []
+        var seen = Set<String>()
+        for b in bases {
+            for u in alternateImageExtensions(b) {
+                if seen.insert(u).inserted { out.append(u) }
+            }
+        }
+        return out
+    }
+
+    private static func candidateFullChartImageURL(_ src: String) -> String? {
+        candidateFullChartImageURLs(src).first
+    }
+
+    /// 同一路径换 webp/jpg/png 扩展，提高命中完整图概率
+    private static func alternateImageExtensions(_ url: String) -> [String] {
+        var list = [url]
+        let lower = url.lowercased()
+        let exts = ["webp", "jpg", "jpeg", "png"]
+        guard let dot = lower.lastIndex(of: ".") else { return list }
+        let base = String(url[..<dot])
+        let current = String(lower[lower.index(after: dot)...])
+        for e in exts where e != current {
+            list.append(base + "." + e)
+        }
+        return list
     }
 
     /// 同步路径保留原 URL，避免把可访问的 Shareable 改写成 404（部分文章只有 Shareable 公网文件）
@@ -2173,33 +2287,36 @@ enum ArticleContentFetcher {
 
     /// 探测完整图是否可访问：有则用完整图，没有（404/失败）才保留裁剪的 Shareable
     private static func resolveFullChartImageURL(_ src: String) async -> String {
-        guard let candidate = candidateFullChartImageURL(src), candidate != src else { return src }
-        guard let url = URL(string: candidate) else { return src }
+        let candidates = candidateFullChartImageURLs(src)
+        guard !candidates.isEmpty else { return src }
         let ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
-        // 1) HEAD
-        do {
-            var head = URLRequest(url: url, timeoutInterval: 6)
-            head.httpMethod = "HEAD"
-            head.setValue(ua, forHTTPHeaderField: "User-Agent")
-            head.setValue("image/webp,image/apng,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
-            let (_, response) = try await URLSession.shared.data(for: head)
-            if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) {
-                return candidate
-            }
-        } catch { /* 继续试 GET */ }
-        // 2) 部分 CDN 拒 HEAD：用 Range GET 探活
-        do {
-            var get = URLRequest(url: url, timeoutInterval: 8)
-            get.httpMethod = "GET"
-            get.setValue(ua, forHTTPHeaderField: "User-Agent")
-            get.setValue("image/webp,image/apng,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
-            get.setValue("bytes=0-0", forHTTPHeaderField: "Range")
-            let (_, response) = try await URLSession.shared.data(for: get)
-            if let http = response as? HTTPURLResponse,
-               (200...299).contains(http.statusCode) || http.statusCode == 206 {
-                return candidate
-            }
-        } catch { /* 回退裁剪图 */ }
+        for candidate in candidates {
+            guard let url = URL(string: candidate) else { continue }
+            // 1) HEAD
+            do {
+                var head = URLRequest(url: url, timeoutInterval: 6)
+                head.httpMethod = "HEAD"
+                head.setValue(ua, forHTTPHeaderField: "User-Agent")
+                head.setValue("image/webp,image/apng,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
+                let (_, response) = try await URLSession.shared.data(for: head)
+                if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+                    return candidate
+                }
+            } catch { /* 继续 */ }
+            // 2) Range GET
+            do {
+                var get = URLRequest(url: url, timeoutInterval: 8)
+                get.httpMethod = "GET"
+                get.setValue(ua, forHTTPHeaderField: "User-Agent")
+                get.setValue("image/webp,image/apng,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
+                get.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+                let (_, response) = try await URLSession.shared.data(for: get)
+                if let http = response as? HTTPURLResponse,
+                   (200...299).contains(http.statusCode) || http.statusCode == 206 {
+                    return candidate
+                }
+            } catch { /* 下一候选 */ }
+        }
         return src
     }
 
