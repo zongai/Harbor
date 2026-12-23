@@ -16,7 +16,10 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-15
+    concurrency:
+      group: harbor-unsigned-ipa-${{ github.ref }}
+      cancel-in-progress: false
     steps:
       - name: Resolve commit
         id: ref
