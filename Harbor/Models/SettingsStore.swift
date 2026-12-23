@@ -43,7 +43,10 @@ final class SettingsStore {
     /// 仅预缓存未读
     var wifiPrefetchUnreadOnly: Bool = true
     var fullContentURLPrefixEnabled: Bool = false
+    /// 兼容旧字段（与 prefixes 首个启用项同步）
     var fullContentURLPrefix: String = ""
+    /// 多前缀；失败按顺序切换
+    var fullContentURLPrefixes: [FullContentURLPrefixEntry] = []
     /// 全文抓取失败/过短时用 Googlebot UA 再试一次（默认关）
     var googlebotFullContentFallbackEnabled: Bool = false
     var globalSummaryPresetID: String = SummaryPromptPreset.standardID

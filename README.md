@@ -26,7 +26,8 @@
 
 ### 阅读
 - **全文抓取**：打开文章自动抓取（不以长摘要冒充全文）；**已有全文可再次点击重新获取**；源可关闭；站点优化含 Foreign Affairs / Foreign Policy / 少数派 / Sixth Tone / SpaceNews / NYT 中文网 / CarNewsChina / **SCMP** / **Visual Capitalist** 等；遇 **Cloudflare 验证**提示浏览器打开；可选 **Googlebot UA 回退**（默认关）
-- **全文 URL 前缀**（设置全局开关 + 前缀，源级启用）：抓取时在文章链接前拼接（如 archive.is / 12ft.io）；缓存仍按原始链接
+- **全文 URL 前缀**（设置全局开关 + 多前缀列表，源级启用）：支持**直接拼接**、**URL 编码**、**解锁 API**（如 freedium.net POST unlock → post_url）；失败或过短按顺序自动切换；默认含 freedium unlock / mirror、wallhop、smry.ai；缓存仍按原始链接
+- **正文启发式**：原子块分区 + 邻域窗口打分 + 连续正文组装（保留 HTML/配图）；大容器路径作回退
 - **图表完整图**：Visual Capitalist 等优先完整长图，自动避开 `_Shareable` 社交裁切图
 - **排版**：系统 / 苹方 / 宋体 / 黑体；中西文分排版；可调**行高 / 段距 / 首行缩进**；清理空段落与广告块；原文压缩留白；链接内图片正确还原（避免 `__IMG_n__` 字面量）
 - **工具栏显隐**：向下滑动隐藏顶部导航与底部 Tab；上滑恢复

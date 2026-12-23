@@ -289,32 +289,131 @@ struct SubscriptionFullContentSettingsView: View {
                 Toggle(isOn: $settings.fullContentURLPrefixEnabled) {
                     Label("全文 URL 前缀", systemImage: "link.badge.plus")
                 }
-                .onChange(of: store.fullContentURLPrefixEnabled) { _, _ in
+                .onChange(of: store.fullContentURLPrefixEnabled) { _, on in
+                    if on { store.ensureFullContentURLPrefixesSeeded() }
                     store.persistSettings()
-                }
-                if store.fullContentURLPrefixEnabled {
-                    TextField("前缀，如 https://archive.is/", text: $settings.fullContentURLPrefix)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                        .onChange(of: store.fullContentURLPrefix) { _, _ in
-                            store.persistSettings()
-                        }
-                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             } header: {
                 Text("全文 URL 前缀")
             } footer: {
                 Text(store.fullContentURLPrefixEnabled
-                     ? "在订阅列表对源左滑/长按「开启全文 URL 前缀」才会对该源生效；缓存仍按原始链接。"
-                     : "开启后可填写前缀（如 archive.is / 自建 13ft），再在订阅列表对指定源启用。")
+                     ? "可配置多个前缀，抓取失败或正文过短时按顺序自动切换。在订阅列表对源左滑/长按「开启全文 URL 前缀」后对该源生效；缓存仍按原始链接。"
+                     : "开启后可配置多个代理前缀（默认含 freedium / wallhop / smry），再在订阅列表对指定源启用。")
             }
-            .animation(.easeInOut(duration: 0.2), value: store.fullContentURLPrefixEnabled)
+
+            if store.fullContentURLPrefixEnabled {
+                Section {
+                    ForEach(store.fullContentURLPrefixes) { entry in
+                        FullContentURLPrefixRow(entry: entry)
+                    }
+                    .onDelete { indexSet in
+                        for i in indexSet {
+                            let id = store.fullContentURLPrefixes[i].id
+                            store.removeFullContentURLPrefix(id: id)
+                        }
+                    }
+                    .onMove { src, dst in
+                        store.moveFullContentURLPrefix(from: src, to: dst)
+                    }
+                    Button {
+                        store.addFullContentURLPrefix(
+                            FullContentURLPrefixEntry(prefix: "https://", encodeOriginalURL: false, isEnabled: true)
+                        )
+                    } label: {
+                        Label("添加前缀", systemImage: "plus.circle")
+                    }
+                    Button {
+                        store.resetFullContentURLPrefixesToDefaults()
+                    } label: {
+                        Label("恢复默认前缀", systemImage: "arrow.counterclockwise")
+                    }
+                } header: {
+                    Text("前缀列表（可拖动排序）")
+                } footer: {
+                    Text("「直接拼接」：前缀+原文，如 freedium-mirror.cfd/https://…\n「URL 编码」：前缀+编码链接，如 smry.ai/…?url=https%3A%2F%2F…\n「解锁 API」：POST {\"url\":原文}，用响应 post_url 抓正文（freedium unlock）")
+                }
+            }
         }
         .appFormChrome()
         .navigationTitle("全文获取")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if store.fullContentURLPrefixEnabled, store.fullContentURLPrefixes.count > 1 {
+                EditButton()
+            }
+        }
         .onDisappear { store.persistSettings() }
+    }
+}
+
+/// 单条全文 URL 前缀编辑行
+private struct FullContentURLPrefixRow: View {
+    @Environment(AppStore.self) private var store
+    let entry: FullContentURLPrefixEntry
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Toggle(isOn: Binding(
+                    get: { entry.isEnabled },
+                    set: { on in
+                        var e = entry
+                        e.isEnabled = on
+                        store.updateFullContentURLPrefix(e)
+                    }
+                )) {
+                    Text(entry.mode.label)
+                        .font(.subheadline.weight(.medium))
+                }
+            }
+            TextField(entry.mode == .unlockAPI ? "解锁 API 地址" : "前缀 URL", text: Binding(
+                get: { entry.prefix },
+                set: { text in
+                    var e = entry
+                    e.prefix = text
+                    store.updateFullContentURLPrefix(e)
+                }
+            ))
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .keyboardType(.URL)
+            .font(.footnote.monospaced())
+
+            Picker("使用方式", selection: Binding(
+                get: { entry.mode },
+                set: { m in
+                    var e = entry
+                    e.mode = m
+                    // 切换到解锁 API 且仍是普通前缀时，填入默认 endpoint
+                    if m == .unlockAPI,
+                       !e.prefix.localizedCaseInsensitiveContains("unlock") {
+                        e.prefix = "https://freedium.net/wp-json/freedium/v1/unlock"
+                    }
+                    store.updateFullContentURLPrefix(e)
+                }
+            )) {
+                ForEach(FullContentURLPrefixMode.allCases, id: \.self) { m in
+                    Text(m.label).tag(m)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            Text(previewExample)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(3)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var previewExample: String {
+        let sample = "https://www.example.com/article"
+        switch entry.mode {
+        case .unlockAPI:
+            return "POST \(entry.prefix)  body {\"url\":\"…\"} → 用响应 post_url 抓正文"
+        case .append, .encode:
+            return "例：\(entry.apply(to: sample))"
+        }
     }
 }
 
