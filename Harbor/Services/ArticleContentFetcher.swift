@@ -1818,6 +1818,25 @@ enum ArticleContentFetcher {
     }
 
     private static func extractByHeuristics(_ html: String) -> String? {
+        // P2/P3：原子分块 + 窗口打分 + 连续正文区间（ContentBlockExtractor）
+        let blockBody = ContentBlockExtractor.extractBodyHTML(from: html)
+        let blockLen = blockBody.map { HTMLUtils.stripTags($0).count } ?? 0
+
+        // 旧路径：大容器候选打分（增强 chrome/正文词典后仍作对比与回退）
+        let containerBody = extractByContainerHeuristics(html)
+        let containerLen = containerBody.map { HTMLUtils.stripTags($0).count } ?? 0
+
+        if blockLen >= 200 || (blockLen >= 120 && blockLen >= containerLen) {
+            return blockBody
+        }
+        if containerLen >= 120 {
+            return containerBody
+        }
+        return blockBody ?? containerBody
+    }
+
+    /// 原「按 class/id 找大容器」启发式（保留作回退与对照）
+    private static func extractByContainerHeuristics(_ html: String) -> String? {
         // 平衡标签匹配，避免嵌套 div 被非贪婪正则截断（量子位等站点）
         let openPattern = #"<(div|section|td|article)([^>]*(?:class|id)=[\"'][^\"']*(?:article|post|content|entry|story|body|main|text|rich|detail|dropcap|paywall|gated|ungated)[^\"']*[\"'][^>]*)>"#
         guard let regex = try? NSRegularExpression(pattern: openPattern, options: .caseInsensitive) else { return nil }
@@ -1825,7 +1844,8 @@ enum ArticleContentFetcher {
         let matches = regex.matches(in: html, range: NSRange(location: 0, length: ns.length))
 
         var best: (score: Double, html: String)?
-        for match in matches {
+        let matchCount = max(matches.count, 1)
+        for (idx, match) in matches.enumerated() {
             guard match.numberOfRanges >= 3,
                   let tagRange = Range(match.range(at: 1), in: html),
                   let fullOpen = Range(match.range, in: html) else { continue }
@@ -1833,13 +1853,17 @@ enum ArticleContentFetcher {
             let openAttrs = Range(match.range(at: 2), in: html).map { String(html[$0]) } ?? ""
             let openLower = openAttrs.lowercased()
 
-            let skipTokens = ["text_box", "picture_text", "sidebar", "related", "recommend",
-                              "comment", "share_box", "share_pc", "nav_", "menu", "footer",
-                              "breadcrumb", "pagination", "hot-list", "hot_list"]
+            let skipTokens = [
+                "text_box", "picture_text", "sidebar", "related", "recommend",
+                "comment", "share_box", "share_pc", "nav_", "menu", "footer",
+                "breadcrumb", "pagination", "hot-list", "hot_list",
+                "newsletter", "subscribe", "cookie", "consent", "modal", "promo",
+            ]
             if skipTokens.contains(where: { openLower.contains($0) }) { continue }
 
             guard let block = extractBalancedFromOpen(html, openEnd: fullOpen.upperBound, tag: tag) else { continue }
-            let score = scoreBlock(block, openAttrs: openAttrs)
+            let position = Double(idx) / Double(matchCount)
+            let score = scoreBlock(block, openAttrs: openAttrs, position: position)
             if score > (best?.score ?? 0) {
                 best = (score, block)
             }
@@ -1850,40 +1874,61 @@ enum ArticleContentFetcher {
         return best.map { HTMLUtils.stripTags($0.html).count >= 120 ? $0.html : nil } ?? nil
     }
 
-    private static func scoreBlock(_ html: String, openAttrs: String = "") -> Double {
+    /// P1：增强特征（标点含中文、系统化 chrome/正文、相对位置、配图）
+    private static func scoreBlock(_ html: String, openAttrs: String = "", position: Double = 0.5) -> Double {
         let text = HTMLUtils.stripTags(html)
         let len = Double(text.count)
         guard len > 50 else { return 0 }
 
         let pCount = countMatches(#"<p[\s>]"#, in: html)
-        let commaCount = text.filter { $0 == "," || $0 == "，" }.count
+        let punctCount = text.filter { "，。；！？,.!?;:".contains($0) }.count
         let linkTextLen = extractLinkTextLength(html)
         let linkDensity = len > 0 ? Double(linkTextLen) / len : 1
+        let hasImg = html.lowercased().contains("<img")
 
         var score = len * 0.01
         score += Double(pCount) * 4
-        score += Double(commaCount) * 0.5
+        score += Double(punctCount) * 0.45
+        if hasImg { score += 15 }
+
         if linkDensity > 0.35 { score *= 0.25 }
         else if linkDensity > 0.2 { score *= 0.55 }
 
         let lower = (html + " " + openAttrs).lowercased()
-        for bad in ["comment", "share", "related", "recommend", "sidebar", "footer", "nav", "advert", "promo", "text_box", "picture_text"] {
-            if lower.contains(bad) { score *= 0.4 }
-        }
-        for good in ["entry-content", "post-content", "article-content", "article_content",
-                     "post_content", "single-content", "rich-content", "article-body", "post-body",
-                     "article__body", "body-content", "paywall-content", "rich-text", "dropcap",
-                     "content-gated", "content-ungated", "post-content-main",
-                     "wangEditor", "article__main", "prime__story",
-                     "js-main-post", "post_detail__content", "post-detail__content",
-                     "tdb_single_content", "td-post-content", "article-paragraph"] {
-            if openAttrs.lowercased().contains(good) { score *= 2.5; break }
+        let badTokens = [
+            "comment", "share", "related", "recommend", "sidebar", "footer", "nav",
+            "advert", "promo", "text_box", "picture_text", "newsletter", "subscribe",
+            "cookie", "consent", "breadcrumb", "pagination", "hot-list", "hot_list",
+        ]
+        var badHits = 0
+        for bad in badTokens where lower.contains(bad) { badHits += 1 }
+        if badHits >= 1 { score *= 0.4 }
+        if badHits >= 2 { score *= 0.5 }
+
+        let goodTokens = [
+            "entry-content", "post-content", "article-content", "article_content",
+            "post_content", "single-content", "rich-content", "article-body", "post-body",
+            "article__body", "body-content", "paywall-content", "rich-text", "dropcap",
+            "content-gated", "content-ungated", "post-content-main",
+            "wangeditor", "article__main", "prime__story",
+            "js-main-post", "post_detail__content", "post-detail__content",
+            "tdb_single_content", "td-post-content", "article-paragraph",
+            "story-body", "c-entry-content",
+        ]
+        if goodTokens.contains(where: { openAttrs.lowercased().contains($0) }) {
+            score *= 2.5
         }
         if openAttrs.lowercased().contains("class=\"article\"")
             || openAttrs.lowercased().contains("class='article'")
             || openAttrs.lowercased().contains(" article ") {
             score *= 1.8
         }
+
+        // 相对位置：中间候选略加分，极尾略减
+        if position < 0.1 { score *= 0.85 }
+        else if position > 0.9 { score *= 0.75 }
+        else if position >= 0.2 && position <= 0.8 { score *= 1.05 }
+
         if len < 400 { score *= 0.5 }
         if len < 200 { score *= 0.4 }
         return score
