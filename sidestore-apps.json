@@ -1,7 +1,7 @@
 {
   "apps": [
     {
-      "file": "Harbor-1.3-133-build223-main.ipa",
+      "file": "Harbor-1.3-134-build226-main.ipa",
       "bundleIdentifier": "com.example.Harbor",
       "name": "Harbor",
       "developerName": "zongai",
@@ -10,11 +10,11 @@
       "iconURL": "https://raw.githubusercontent.com/zongai/zoo/refs/heads/main/Harbor.png",
       "banner": "https://raw.githubusercontent.com/zongai/zoo/refs/heads/main/banner.png",
       "tintColor": "3478F6",
-      "version": "1.3.133",
-      "versionDate": "2026-12-09",
-      "versionDescription": "v1.3-133 (build 223)：多源刷新降卡顿；AI 对话不自动滚动；VC 完整图与 Voronoi 推广清理。",
+      "version": "1.3.134",
+      "versionDate": "2026-12-23",
+      "versionDescription": "v1.3-134 (build 226)：多全文 URL 前缀与失败切换；解锁 API（freedium）；正文原子分块启发式。",
       "minOSVersion": "17.0",
-      "size": 5564777
+      "size": 5504115
     }
   ]
 }
