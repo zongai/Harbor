@@ -174,12 +174,88 @@ class AppStore: AIService.Runtime {
 
     var fullContentURLPrefixEnabled: Bool {
         get { settings.fullContentURLPrefixEnabled }
-        set { settings.fullContentURLPrefixEnabled = newValue }
+        set {
+            settings.fullContentURLPrefixEnabled = newValue
+            if newValue { ensureFullContentURLPrefixesSeeded() }
+        }
     }
 
     var fullContentURLPrefix: String {
         get { settings.fullContentURLPrefix }
         set { settings.fullContentURLPrefix = newValue }
+    }
+
+    var fullContentURLPrefixes: [FullContentURLPrefixEntry] {
+        get { settings.fullContentURLPrefixes }
+        set {
+            settings.fullContentURLPrefixes = newValue
+            syncLegacyFullContentURLPrefix()
+        }
+    }
+
+    /// 启用前缀且列表为空时写入内置默认；若已有列表但缺解锁 API 则补上
+    func ensureFullContentURLPrefixesSeeded() {
+        if settings.fullContentURLPrefixes.isEmpty {
+            let legacy = settings.fullContentURLPrefix.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !legacy.isEmpty {
+                settings.fullContentURLPrefixes = [
+                    FullContentURLPrefixEntry(prefix: legacy, mode: .append, isEnabled: true)
+                ]
+            } else {
+                settings.fullContentURLPrefixes = FullContentURLPrefixEntry.builtInDefaults
+            }
+        }
+        // 已有列表：若无解锁 API，插入默认 freedium unlock
+        if let unlockDefault = FullContentURLPrefixEntry.builtInDefaults.first(where: { $0.mode == .unlockAPI }),
+           !settings.fullContentURLPrefixes.contains(where: {
+               $0.mode == .unlockAPI
+                   || $0.prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+                       .localizedCaseInsensitiveContains("freedium/v1/unlock")
+           }) {
+            settings.fullContentURLPrefixes.insert(unlockDefault, at: 0)
+        }
+        syncLegacyFullContentURLPrefix()
+    }
+
+    func syncLegacyFullContentURLPrefix() {
+        if let first = settings.fullContentURLPrefixes.first(where: {
+            $0.isEnabled && !$0.prefix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }) {
+            settings.fullContentURLPrefix = first.prefix
+        } else if let first = settings.fullContentURLPrefixes.first {
+            settings.fullContentURLPrefix = first.prefix
+        }
+    }
+
+    func addFullContentURLPrefix(_ entry: FullContentURLPrefixEntry = FullContentURLPrefixEntry(prefix: "https://")) {
+        settings.fullContentURLPrefixes.append(entry)
+        syncLegacyFullContentURLPrefix()
+        persistSettings()
+    }
+
+    func updateFullContentURLPrefix(_ entry: FullContentURLPrefixEntry) {
+        guard let i = settings.fullContentURLPrefixes.firstIndex(where: { $0.id == entry.id }) else { return }
+        settings.fullContentURLPrefixes[i] = entry
+        syncLegacyFullContentURLPrefix()
+        persistSettings()
+    }
+
+    func removeFullContentURLPrefix(id: UUID) {
+        settings.fullContentURLPrefixes.removeAll { $0.id == id }
+        syncLegacyFullContentURLPrefix()
+        persistSettings()
+    }
+
+    func moveFullContentURLPrefix(from source: IndexSet, to destination: Int) {
+        settings.fullContentURLPrefixes.move(fromOffsets: source, toOffset: destination)
+        syncLegacyFullContentURLPrefix()
+        persistSettings()
+    }
+
+    func resetFullContentURLPrefixesToDefaults() {
+        settings.fullContentURLPrefixes = FullContentURLPrefixEntry.builtInDefaults
+        syncLegacyFullContentURLPrefix()
+        persistSettings()
     }
 
     /// 全文抓取：主 UA 过短或失败时用 Googlebot 再试（默认关）
@@ -1083,6 +1159,20 @@ class AppStore: AIService.Runtime {
         }
         if let prefix = payload.fullContentURLPrefix {
             fullContentURLPrefix = prefix
+        }
+        // v6+ 完整 settings 快照会带 prefixes；扁平旧备份仅有单串时上面已写入
+        if let snap = payload.settings, !snap.fullContentURLPrefixes.isEmpty {
+            fullContentURLPrefixes = snap.fullContentURLPrefixes
+        } else if fullContentURLPrefixes.isEmpty {
+            let legacy = fullContentURLPrefix.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !legacy.isEmpty {
+                fullContentURLPrefixes = [
+                    FullContentURLPrefixEntry(prefix: legacy, encodeOriginalURL: false, isEnabled: true)
+                ]
+            }
+        }
+        if fullContentURLPrefixEnabled {
+            ensureFullContentURLPrefixesSeeded()
         }
         if let gb = payload.googlebotFullContentFallbackEnabled {
             googlebotFullContentFallbackEnabled = gb
@@ -4093,16 +4183,51 @@ class AppStore: AIService.Runtime {
     }
 
     /// 根据全局开关、源开关与前缀，生成实际抓取 URL；缓存仍用原始 article.link
+    /// 兼容旧调用：返回同步可解析的第一个直接 URL（解锁 API 需异步 resolve）
     func fullContentFetchURL(for article: Article) -> String {
         let original = article.link.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard fullContentURLPrefixEnabled else { return original }
+        for c in fullContentFetchCandidates(for: article) {
+            if case .direct(let u) = c { return u }
+        }
+        return original
+    }
+
+    /// 全文抓取候选 URL（仅直接拼接/编码；不含需 POST 的解锁项）
+    func fullContentFetchURLs(for article: Article) -> [String] {
+        fullContentFetchCandidates(for: article).compactMap {
+            if case .direct(let u) = $0 { return u }
+            return nil
+        }
+    }
+
+    /// 全文抓取候选（含解锁 API）；启用前缀时按列表顺序，失败可依次尝试
+    func fullContentFetchCandidates(for article: Article) -> [FullContentFetchCandidate] {
+        let original = article.link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !original.isEmpty else { return [] }
+        guard fullContentURLPrefixEnabled else { return [.direct(url: original)] }
         guard let feed = feeds.first(where: { $0.id == article.feedID }),
-              feed.useFullContentURLPrefix else { return original }
-        let prefix = fullContentURLPrefix.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prefix.isEmpty, !original.isEmpty else { return original }
-        // 避免重复拼接
-        if original.hasPrefix(prefix) { return original }
-        return prefix + original
+              feed.useFullContentURLPrefix else { return [.direct(url: original)] }
+
+        ensureFullContentURLPrefixesSeeded()
+        var out: [FullContentFetchCandidate] = []
+        var seen = Set<String>()
+        for entry in fullContentURLPrefixes where entry.isEnabled {
+            let p = entry.prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !p.isEmpty else { continue }
+            switch entry.mode {
+            case .unlockAPI:
+                let key = "unlock:" + p + "|" + original
+                if seen.insert(key).inserted {
+                    out.append(.unlockAPI(endpoint: p, articleURL: original))
+                }
+            case .append, .encode:
+                let built = entry.apply(to: original)
+                if seen.insert(built).inserted {
+                    out.append(.direct(url: built))
+                }
+            }
+        }
+        return out.isEmpty ? [.direct(url: original)] : out
     }
 
     func markFaviconFetchDone(_ feedID: UUID) {
@@ -4164,12 +4289,43 @@ class AppStore: AIService.Runtime {
             return try await existing.value
         }
         let task = Task<Article, Error> { @MainActor in
-            let fetchURL = self.fullContentFetchURL(for: article)
-            let result = try await ArticleContentFetcher.fetchFullContent(
-                from: fetchURL,
-                forceReload: force,
-                allowGooglebotFallback: self.googlebotFullContentFallbackEnabled
-            )
+            let candidates = self.fullContentFetchCandidates(for: article)
+            var lastError: Error?
+            var result: ArticleContentFetcher.Result?
+            for (idx, candidate) in candidates.enumerated() {
+                do {
+                    let fetchURL: String
+                    switch candidate {
+                    case .direct(let u):
+                        fetchURL = u
+                    case .unlockAPI(let endpoint, let articleURL):
+                        fetchURL = try await ArticleContentFetcher.resolveUnlockAPI(
+                            endpoint: endpoint,
+                            articleURL: articleURL
+                        )
+                    }
+                    let r = try await ArticleContentFetcher.fetchFullContent(
+                        from: fetchURL,
+                        forceReload: force || idx > 0,
+                        allowGooglebotFallback: self.googlebotFullContentFallbackEnabled
+                    )
+                    let plain = HTMLUtils.stripTags(r.contentHTML).count
+                    let hasImg = r.contentHTML.lowercased().contains("<img")
+                    // 过短视为失败，尝试下一前缀
+                    if plain < 80 && !hasImg {
+                        lastError = ArticleContentFetcher.FetchError.tooShort
+                        continue
+                    }
+                    result = r
+                    break
+                } catch {
+                    lastError = error
+                    continue
+                }
+            }
+            guard let result else {
+                throw lastError ?? ArticleContentFetcher.FetchError.emptyContent
+            }
             OfflineCache.persistArticleBody(link: article.link, html: result.contentHTML)
             if let i = self.feeds.firstIndex(where: { $0.id == article.feedID }),
                let j = self.feeds[i].articles.firstIndex(where: { $0.id == article.id }) {
@@ -4475,6 +4631,7 @@ class AppStore: AIService.Runtime {
             wifiPrefetchUnreadOnly: wifiPrefetchUnreadOnly,
             fullContentURLPrefixEnabled: fullContentURLPrefixEnabled,
             fullContentURLPrefix: fullContentURLPrefix,
+            fullContentURLPrefixes: fullContentURLPrefixes,
             googlebotFullContentFallbackEnabled: googlebotFullContentFallbackEnabled,
             globalSummaryPresetID: globalSummaryPresetID,
             summaryPromptPresets: summaryPromptPresets,
@@ -4545,6 +4702,10 @@ class AppStore: AIService.Runtime {
         wifiPrefetchUnreadOnly = s.wifiPrefetchUnreadOnly
         fullContentURLPrefixEnabled = s.fullContentURLPrefixEnabled
         fullContentURLPrefix = s.fullContentURLPrefix
+        fullContentURLPrefixes = s.fullContentURLPrefixes
+        if fullContentURLPrefixEnabled {
+            ensureFullContentURLPrefixesSeeded()
+        }
         googlebotFullContentFallbackEnabled = s.googlebotFullContentFallbackEnabled
         globalSummaryPresetID = s.globalSummaryPresetID
         summaryPromptPresets = s.summaryPromptPresets

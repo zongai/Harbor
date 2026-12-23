@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.3-134] - 2026-12-23
+
+相对：`v1.3-133`
+
+### Added
+- **全文 URL 前缀（多条）**：可配置多个代理前缀，失败或正文过短时按顺序自动切换
+- **使用方式**：直接拼接 / URL 编码拼接 / **解锁 API**（POST {"url":原文}，用响应 post_url 抓正文；默认含 freedium.net unlock）
+- **默认前缀**：freedium unlock、freedium-mirror、wallhop、smry.ai
+- **正文提取**：原子分块 + 窗口打分 + 连续正文区间（ContentBlockExtractor，借鉴 webxtract 思路，仍输出 HTML）
+
+### Improved
+- 大容器启发式：系统化 chrome 词典、中英标点、配图与位置特征
+
 ## [1.3-133] - 2026-12-09
 
 相对：`v1.3-132`

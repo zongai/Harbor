@@ -19,6 +19,8 @@ enum ArticleContentFetcher {
         case tooShort
         /// Cloudflare / 人机验证等，需在浏览器中打开
         case cloudflareChallenge
+        /// 解锁 API（如 freedium unlock）失败
+        case unlockFailed(String)
 
         var errorDescription: String? {
             switch self {
@@ -27,6 +29,7 @@ enum ArticleContentFetcher {
             case .emptyContent: return "未能提取到正文内容"
             case .tooShort: return "提取到的正文过短，可能被网站拦截"
             case .cloudflareChallenge: return "网站开启了 Cloudflare 人机验证，应用内无法抓取全文，请用浏览器打开"
+            case .unlockFailed(let msg): return "解锁失败：\(msg)"
             }
         }
 
@@ -34,6 +37,57 @@ enum ArticleContentFetcher {
             if case .cloudflareChallenge = self { return true }
             return false
         }
+    }
+
+    /// POST 解锁 API：`{"url": 原文}` → 响应 `post_url` 作为最终抓取地址（freedium.net 等）
+    static func resolveUnlockAPI(endpoint: String, articleURL: String) async throws -> String {
+        let ep = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = articleURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: ep), !target.isEmpty else {
+            throw FetchError.invalidURL
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 25
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("*/*", forHTTPHeaderField: "Accept")
+        if let scheme = url.scheme, let host = url.host {
+            let origin = "\(scheme)://\(host)"
+            request.setValue(origin, forHTTPHeaderField: "Origin")
+            request.setValue(origin + "/", forHTTPHeaderField: "Referer")
+        }
+        request.setValue(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+            forHTTPHeaderField: "User-Agent"
+        )
+        let body = ["url": target]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            throw FetchError.network(error.localizedDescription)
+        }
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            let snippet = String(data: data.prefix(200), encoding: .utf8) ?? ""
+            throw FetchError.unlockFailed("HTTP \(http.statusCode) \(snippet)")
+        }
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw FetchError.unlockFailed("响应不是 JSON")
+        }
+        if let success = obj["success"] as? Bool, success == false {
+            let msg = (obj["message"] as? String) ?? (obj["error"] as? String) ?? "success=false"
+            throw FetchError.unlockFailed(msg)
+        }
+        let postURL = (obj["post_url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? (obj["postUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? (obj["url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let postURL, !postURL.isEmpty, postURL.lowercased().hasPrefix("http") else {
+            throw FetchError.unlockFailed("响应缺少 post_url")
+        }
+        return postURL
     }
 
     /// - Parameter allowGooglebotFallback: 浏览器 UA 正文过短或非 CF 网络失败时，再用 Googlebot UA 重试一次

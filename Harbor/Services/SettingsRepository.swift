@@ -1,5 +1,146 @@
 import Foundation
 
+/// 全文代理使用方式
+enum FullContentURLPrefixMode: String, Codable, CaseIterable, Sendable {
+    /// 前缀 + 原文 URL（freedium-mirror / wallhop）
+    case append
+    /// 前缀 + percent-encode(原文)（smry.ai）
+    case encode
+    /// POST JSON `{"url":原文}` 到 API，用响应 `post_url` 作为抓取地址（freedium unlock）
+    case unlockAPI
+
+    var label: String {
+        switch self {
+        case .append: return "直接拼接"
+        case .encode: return "URL 编码"
+        case .unlockAPI: return "解锁 API"
+        }
+    }
+}
+
+/// 全文 URL 前缀 / 代理条目：失败时按列表顺序自动切换
+struct FullContentURLPrefixEntry: Identifiable, Codable, Equatable, Hashable, Sendable {
+    var id: UUID
+    /// 前缀或解锁 API 地址
+    var prefix: String
+    var mode: FullContentURLPrefixMode
+    var isEnabled: Bool
+
+    /// 兼容旧字段读写
+    var encodeOriginalURL: Bool {
+        get { mode == .encode }
+        set { if newValue { mode = .encode } else if mode == .encode { mode = .append } }
+    }
+
+    init(
+        id: UUID = UUID(),
+        prefix: String,
+        mode: FullContentURLPrefixMode = .append,
+        isEnabled: Bool = true
+    ) {
+        self.id = id
+        self.prefix = prefix
+        self.mode = mode
+        self.isEnabled = isEnabled
+    }
+
+    /// 旧 API：`encodeOriginalURL` 初始化
+    init(
+        id: UUID = UUID(),
+        prefix: String,
+        encodeOriginalURL: Bool,
+        isEnabled: Bool = true
+    ) {
+        self.id = id
+        self.prefix = prefix
+        self.mode = encodeOriginalURL ? .encode : .append
+        self.isEnabled = isEnabled
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, prefix, mode, isEnabled, encodeOriginalURL
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        prefix = try c.decodeIfPresent(String.self, forKey: .prefix) ?? ""
+        isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+        if let m = try c.decodeIfPresent(FullContentURLPrefixMode.self, forKey: .mode) {
+            mode = m
+        } else if let enc = try c.decodeIfPresent(Bool.self, forKey: .encodeOriginalURL) {
+            mode = enc ? .encode : .append
+        } else {
+            mode = .append
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(prefix, forKey: .prefix)
+        try c.encode(mode, forKey: .mode)
+        try c.encode(isEnabled, forKey: .isEnabled)
+        // 仍写出旧字段，便于旧版导入时识别 encode
+        try c.encode(mode == .encode, forKey: .encodeOriginalURL)
+    }
+
+    /// 同步拼接类前缀（append / encode）；unlockAPI 不走此路径
+    func apply(to originalURL: String) -> String {
+        let original = originalURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let p = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !p.isEmpty, !original.isEmpty else { return original }
+        if mode == .unlockAPI { return original }
+        if original.hasPrefix(p) { return original }
+        if mode == .encode {
+            return p + Self.percentEncodeURLForQuery(original)
+        }
+        return p + original
+    }
+
+    /// 适合作为单个 query 值嵌入（`:` `/` 等均编码）
+    static func percentEncodeURLForQuery(_ url: String) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        return url.addingPercentEncoding(withAllowedCharacters: allowed) ?? url
+    }
+
+    /// 默认前缀列表（启用且列表为空时种子）
+    static let builtInDefaults: [FullContentURLPrefixEntry] = [
+        FullContentURLPrefixEntry(
+            id: UUID(uuidString: "A1000000-0000-4000-8000-000000000004")!,
+            prefix: "https://freedium.net/wp-json/freedium/v1/unlock",
+            mode: .unlockAPI,
+            isEnabled: true
+        ),
+        FullContentURLPrefixEntry(
+            id: UUID(uuidString: "A1000000-0000-4000-8000-000000000001")!,
+            prefix: "https://freedium-mirror.cfd/",
+            mode: .append,
+            isEnabled: true
+        ),
+        FullContentURLPrefixEntry(
+            id: UUID(uuidString: "A1000000-0000-4000-8000-000000000002")!,
+            prefix: "https://wallhop.io/",
+            mode: .append,
+            isEnabled: true
+        ),
+        FullContentURLPrefixEntry(
+            id: UUID(uuidString: "A1000000-0000-4000-8000-000000000003")!,
+            prefix: "https://smry.ai/item/open?url=",
+            mode: .encode,
+            isEnabled: true
+        ),
+    ]
+}
+
+/// 全文抓取候选：直接 URL 或需先 POST 解锁
+enum FullContentFetchCandidate: Sendable {
+    case direct(url: String)
+    /// endpoint = unlock API；articleURL = 原文
+    case unlockAPI(endpoint: String, articleURL: String)
+}
+
 /// 用户偏好持久化（不含订阅源与已读链接；那些在 FeedRepository）
 /// 约定：新增「可配置设置」必须加到本结构，并在 `makePersistedSettings` / `applyPersistedSettings` 同步；
 /// 设置备份会整包导出本快照，避免漏字段。
@@ -26,7 +167,10 @@ struct PersistedAppSettings: Codable {
     var wifiPrefetchMaxArticles: Int = 30
     var wifiPrefetchUnreadOnly: Bool = true
     var fullContentURLPrefixEnabled: Bool = false
+    /// 兼容旧版单前缀；与 `fullContentURLPrefixes` 同步（取首个启用项）
     var fullContentURLPrefix: String = ""
+    /// 多前缀列表（失败自动切换）
+    var fullContentURLPrefixes: [FullContentURLPrefixEntry] = []
     /// 全文抓取：浏览器 UA 结果过短或失败时，再用 Googlebot UA 重试一次（默认关）
     var googlebotFullContentFallbackEnabled: Bool = false
     var globalSummaryPresetID: String = SummaryPromptPreset.standardID
@@ -95,6 +239,9 @@ enum SettingsRepository {
         d.set(s.wifiPrefetchUnreadOnly, forKey: "wifiPrefetchUnreadOnly")
         d.set(s.fullContentURLPrefixEnabled, forKey: "fullContentURLPrefixEnabled")
         d.set(s.fullContentURLPrefix, forKey: "fullContentURLPrefix")
+        if let data = try? JSONEncoder().encode(s.fullContentURLPrefixes) {
+            d.set(data, forKey: "fullContentURLPrefixes")
+        }
         d.set(s.googlebotFullContentFallbackEnabled, forKey: "googlebotFullContentFallbackEnabled")
         d.set(s.globalSummaryPresetID, forKey: "globalSummaryPresetID")
         if let data = try? JSONEncoder().encode(s.summaryPromptPresets) {
@@ -211,6 +358,22 @@ enum SettingsRepository {
         }
         s.fullContentURLPrefixEnabled = d.object(forKey: "fullContentURLPrefixEnabled") as? Bool ?? false
         s.fullContentURLPrefix = d.string(forKey: "fullContentURLPrefix") ?? ""
+        if let data = d.data(forKey: "fullContentURLPrefixes"),
+           let list = try? JSONDecoder().decode([FullContentURLPrefixEntry].self, from: data) {
+            s.fullContentURLPrefixes = list
+        }
+        // 旧版仅有单字符串：迁移为一条；皆空则保持空（启用时再种子默认）
+        if s.fullContentURLPrefixes.isEmpty {
+            let legacy = s.fullContentURLPrefix.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !legacy.isEmpty {
+                s.fullContentURLPrefixes = [
+                    FullContentURLPrefixEntry(prefix: legacy, encodeOriginalURL: false, isEnabled: true)
+                ]
+            }
+        }
+        if let first = s.fullContentURLPrefixes.first(where: { $0.isEnabled && !$0.prefix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            s.fullContentURLPrefix = first.prefix
+        }
         s.googlebotFullContentFallbackEnabled =
             d.object(forKey: "googlebotFullContentFallbackEnabled") as? Bool ?? false
         if let data = d.data(forKey: "summaryPromptPresets"),
