@@ -217,8 +217,11 @@ enum EPUBParser {
     }
 
     private static func readFile(in root: URL, relativePath: String) -> Data? {
-        let parts = canonicalizePath(relativePath)
-            .split(separator: "/")
+        let canonical = canonicalizePath(relativePath)
+        // 拒绝任何 .. 路径段，防止从 extracted 目录逃出
+        let segments = canonical.split(separator: "/", omittingEmptySubsequences: false)
+        guard !segments.contains(where: { $0 == ".." }) else { return nil }
+        let parts = segments
             .map(String.init)
             .filter { !$0.isEmpty && $0 != "." }
         var url = root
