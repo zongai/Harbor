@@ -13,6 +13,158 @@ enum MinimalZip {
     }
 
     static func entries(from data: Data) throws -> [Entry] {
+        // 优先从中央目录（End of Central Directory）读取，以支持 data descriptor（标志位 3）
+        // 以及所有偏移先做边界检查，不得崩溃。
+        if let centralEntries = try? entriesFromCentralDirectory(data) {
+            return centralEntries
+        }
+        // 回退：顺序读本地文件头（兼容无中央目录的简易 ZIP）
+        return try entriesFromLocalHeaders(data)
+    }
+
+    /// 从 End of Central Directory 定位中央目录，以中央目录为准读取条目大小与偏移。
+    private static func entriesFromCentralDirectory(_ data: Data) throws -> [Entry] {
+        let count = data.count
+        // EOCD 最小 22 字节 + 可变长 comment（最多 65535），从文件尾向前找签名 0x06054b50
+        let searchStart = max(0, count - 65535 - 22)
+        var eocdOffset: Int? = nil
+        var offset = count - 22
+        while offset >= searchStart {
+            guard offset + 4 <= count else { offset -= 1; continue }
+            if readU32(data, offset) == 0x06054b50 {
+                eocdOffset = offset
+                break
+            }
+            offset -= 1
+        }
+        guard let eocd = eocdOffset, eocd + 22 <= count else {
+            throw BookImportError.unzipFailed("未找到 End of Central Directory")
+        }
+
+        // 解析 EOCD 固定部分（前 22 字节）
+        let diskNumber = Int(readU16(data, eocd + 4))
+        let startDisk = Int(readU16(data, eocd + 6))
+        let entriesOnDisk = Int(readU16(data, eocd + 8))
+        let totalEntries = Int(readU16(data, eocd + 10))
+        let centralSize = Int(readU32(data, eocd + 12))
+        let centralOffset = Int(readU32(data, eocd + 16))
+        let commentLen = Int(readU16(data, eocd + 20))
+
+        // 边界检查
+        guard centralOffset >= 0, centralSize >= 0 else {
+            throw BookImportError.unzipFailed("中央目录偏移/大小非法")
+        }
+        guard centralOffset + centralSize <= count else {
+            throw BookImportError.unzipFailed("中央目录超出文件范围")
+        }
+        guard eocd + 22 + commentLen <= count else {
+            throw BookImportError.unzipFailed("EOCD 注释超出文件范围")
+        }
+
+        var entries: [Entry] = []
+        entries.reserveCapacity(totalEntries)
+
+        var pos = centralOffset
+        for _ in 0..<totalEntries {
+            // 中央目录文件头签名 0x02014b50，固定部分 46 字节
+            guard pos + 46 <= count else {
+                throw BookImportError.unzipFailed("中央目录条目头超出范围")
+            }
+            guard readU32(data, pos) == 0x02014b50 else {
+                throw BookImportError.unzipFailed("中央目录条目签名非法")
+            }
+
+            let versionMadeBy = Int(readU16(data, pos + 4))
+            let versionNeeded = Int(readU16(data, pos + 8))
+            let generalFlag = Int(readU16(data, pos + 10))
+            let method = Int(readU16(data, pos + 12))
+            // let crc = readU32(data, pos + 16)
+            let compSize = Int(readU32(data, pos + 20))
+            let uncompSize = Int(readU32(data, pos + 24))
+            let nameLen = Int(readU16(data, pos + 28))
+            let extraLen = Int(readU16(data, pos + 30))
+            let commentLenField = Int(readU16(data, pos + 32))
+            let localHeaderOffset = Int(readU32(data, pos + 42))
+
+            // ZIP64：version needed 为 45 表示需 ZIP64 扩展，明确报错
+            if versionNeeded == 45 || versionMadeBy >= 45 {
+                throw BookImportError.unzipFailed("不支持 ZIP64 条目")
+            }
+            // 加密：general flag bit 0 = 1
+            if (generalFlag & 0x0001) != 0 {
+                throw BookImportError.unzipFailed("不支持加密条目")
+            }
+
+            // data descriptor 标志位 bit 3：中央目录中的大小是准确的
+            let usesDescriptor = (generalFlag & 0x0008) != 0
+            _ = usesDescriptor
+
+            // 边界检查：中央目录条目后的 name/extra/comment
+            let nameStart = pos + 46
+            guard nameStart + nameLen <= count,
+                  nameStart + nameLen + extraLen <= count,
+                  nameStart + nameLen + extraLen + commentLenField <= count else {
+                throw BookImportError.unzipFailed("中央目录条目扩展字段超出范围")
+            }
+
+            let nameData = data.subdata(in: nameStart..<(nameStart + nameLen))
+            let name = String(data: nameData, encoding: .utf8)
+                ?? String(data: nameData, encoding: .isoLatin1)
+                ?? "unknown"
+
+            // 目录条目（以 / 结尾）跳过
+            if name.hasSuffix("/") {
+                pos = nameStart + nameLen + extraLen + commentLenField
+                continue
+            }
+
+            // 根据本地头偏移读取实际数据，做边界检查
+            guard localHeaderOffset >= 0, localHeaderOffset + 30 <= count else {
+                throw BookImportError.unzipFailed("条目本地头偏移超出范围：\(name)")
+            }
+            guard readU32(data, localHeaderOffset) == 0x04034b50 else {
+                throw BookImportError.unzipFailed("条目本地头签名非法：\(name)")
+            }
+            let localNameLen = Int(readU16(data, localHeaderOffset + 26))
+            let localExtraLen = Int(readU16(data, localHeaderOffset + 28))
+            let localDataStart = localHeaderOffset + 30 + localNameLen + localExtraLen
+            guard localDataStart <= count else {
+                throw BookImportError.unzipFailed("条目数据起始超出范围：\(name)")
+            }
+
+            let payload: Data
+            if method == 0 {
+                // store：以中央目录 uncompSize 为准（data descriptor 时 local header 大小可能为 0）
+                let size = uncompSize > 0 ? uncompSize : compSize
+                guard size > 0 else {
+                    throw BookImportError.unzipFailed("条目大小为 0：\(name)")
+                }
+                guard localDataStart + size <= count else {
+                    throw BookImportError.unzipFailed("条目数据截断：\(name)")
+                }
+                payload = data.subdata(in: localDataStart..<(localDataStart + size))
+            } else if method == 8 {
+                guard compSize > 0, localDataStart + compSize <= count else {
+                    throw BookImportError.unzipFailed("deflate 长度无效：\(name)")
+                }
+                let compressed = data.subdata(in: localDataStart..<(localDataStart + compSize))
+                payload = try inflateRaw(compressed, expected: uncompSize)
+            } else {
+                throw BookImportError.unzipFailed("不支持的压缩方式 \(method)（\(name)）")
+            }
+
+            entries.append(Entry(name: name, data: payload))
+            pos = nameStart + nameLen + extraLen + commentLenField
+        }
+
+        if entries.isEmpty {
+            throw BookImportError.unzipFailed("未找到 ZIP 条目")
+        }
+        return entries
+    }
+
+    /// 回退：顺序读本地文件头（兼容无中央目录的简易 ZIP）。
+    private static func entriesFromLocalHeaders(_ data: Data) throws -> [Entry] {
         var entries: [Entry] = []
         var offset = 0
         let count = data.count
@@ -25,10 +177,8 @@ enum MinimalZip {
             let uncompSize: Int
             let nameLen = Int(readU16(data, offset + 26))
             let extraLen = Int(readU16(data, offset + 28))
-            // data descriptor flag
             let usesDescriptor = (general & 0x08) != 0
             if usesDescriptor {
-                // sizes may be zero in local header; still try compressed size if present
                 compSize = Int(readU32(data, offset + 18))
                 uncompSize = Int(readU32(data, offset + 22))
             } else {
