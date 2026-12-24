@@ -473,4 +473,19 @@ enum SettingsRepository {
         guard let s = d.string(forKey: key) else { return nil }
         return UUID(uuidString: s)
     }
+
+    /// 抛错版本的 save，供持久化协议使用
+    static func saveThrowing(_ s: PersistedAppSettings) throws {
+        let d = UserDefaults.standard
+        do {
+            try save(s)
+        } catch {
+            throw PersistenceError.writeFailed(error)
+        }
+    }
+
+    /// 抛错版本的 load
+    static func loadThrowing() throws -> PersistedAppSettings {
+        return load()
+    }
 }

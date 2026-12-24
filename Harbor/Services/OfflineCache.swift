@@ -97,6 +97,17 @@ enum OfflineCache {
         }
     }
 
+    /// 抛错版本的 saveFeeds，供持久化协议使用；错误不再静默吞掉
+    static func saveFeedsThrowing(_ feeds: [RSSFeed]) throws {
+        let slim = feedsForMetadataPersistence(feeds)
+        let data = try JSONEncoder().encode(slim)
+        try data.write(to: feedsFileURL, options: [.atomic])
+        let light = slim.map { LightFeed(id: $0.id, title: $0.title, url: $0.url) }
+        if let lightData = try? JSONEncoder().encode(light) {
+            UserDefaults.standard.set(lightData, forKey: "feeds_light")
+        }
+    }
+
     /// 将正文落到 article HTML 缓存，feeds 内只保留元数据与短字段。
     /// 仅落盘，**不**改写 `hasFullContent`（该标志只表示已成功抓取全文）。
     private static func feedsForMetadataPersistence(_ feeds: [RSSFeed]) -> [RSSFeed] {
