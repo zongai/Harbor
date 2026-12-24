@@ -526,10 +526,6 @@ final class FeedRefreshCoordinator {
     }
 
     private func metadataOnly(_ article: Article) -> Article {
-        var a = article
-        if !a.content.isEmpty {
-            a.content = ""
-        }
-        return a
+        store.cacheMaintenanceCoordinator.metadataOnly(article)
     }
 }
