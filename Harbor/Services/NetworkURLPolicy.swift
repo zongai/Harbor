@@ -11,15 +11,13 @@ enum NetworkURLPolicy {
         if host.hasSuffix(".local") { return false }
         if host == "0.0.0.0" { return false }
 
-        // IPv6 loopback / link-local / ULA
-        let h = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        if h == "::1" || h.hasPrefix("fe80:") || h.hasPrefix("fc") || h.hasPrefix("fd") {
-            return false
+        // 仅当 host 是 IP 字面量时做地址分类；普通域名一律放行。
+        // 这样不会误拒 fc2.com / fdroid.org / fda.gov 等域名（原 hasPrefix("fc")/("fd") 会误拒它们）。
+        if let ipv4 = parseIPv4(host) {
+            return !isPrivateIPv4(ipv4)
         }
-
-        // Literal IPv4
-        if let parts = ipv4Parts(host) {
-            return !isPrivateIPv4(parts)
+        if isIPv6Literal(host) {
+            return !isPrivateIPv6Literal(host)
         }
         return true
     }
@@ -113,14 +111,7 @@ enum NetworkURLPolicy {
     }
 
     private static func ipv4Parts(_ host: String) -> [UInt8]? {
-        let parts = host.split(separator: ".")
-        guard parts.count == 4 else { return nil }
-        var out: [UInt8] = []
-        for p in parts {
-            guard let v = UInt8(p) else { return nil }
-            out.append(v)
-        }
-        return out
+        return parseIPv4(host)
     }
 
     private static func isPrivateIPv4(_ p: [UInt8]) -> Bool {
@@ -132,6 +123,103 @@ enum NetworkURLPolicy {
         if p[0] == 172 && (16...31).contains(p[1]) { return true }
         if p[0] == 192 && p[1] == 168 { return true }
         if p[0] == 100 && (64...127).contains(p[1]) { return true } // CGNAT
+        if p[0] >= 224 { return true } // 多播/保留 224.0.0.0/4
+        return false
+    }
+
+    /// 解析 IPv4 字面量，返回 4 个八位组；不是 IPv4 则返回 nil。
+    /// 支持：点分十进制、单整数（如 2130706433）、十六进制（0x7f000001）、八进制（0177）、少于 4 段（127.1 → 127.0.0.1）
+    private static func parseIPv4(_ host: String) -> [UInt8]? {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count >= 1, parts.count <= 4 else { return nil }
+
+        var values: [UInt32] = []
+        for part in parts {
+            let p = part.trimmingCharacters(in: .whitespaces)
+            guard !p.isEmpty else { return nil }
+            var value: UInt32
+            if p.hasPrefix("0x") || p.hasPrefix("0X") {
+                guard let v = UInt32(String(p.dropFirst(2)), radix: 16) else { return nil }
+                value = v
+            } else if p.hasPrefix("0") && p.count > 1 {
+                guard let v = UInt32(p, radix: 8) else { return nil }
+                value = v
+            } else {
+                guard let v = UInt32(p) else { return nil }
+                value = v
+            }
+            values.append(value)
+        }
+
+        var result: [UInt8] = Array(repeating: 0, count: 4)
+
+        switch values.count {
+        case 1:
+            // 单整数：32 位 IPv4（如 2130706433 → 127.0.0.1）
+            let v = values[0]
+            result[0] = UInt8((v >> 24) & 0xFF)
+            result[1] = UInt8((v >> 16) & 0xFF)
+            result[2] = UInt8((v >> 8) & 0xFF)
+            result[3] = UInt8(v & 0xFF)
+        case 2:
+            guard values[0] <= 255, values[1] <= 0xFFFFFF else { return nil }
+            result[0] = UInt8(values[0])
+            result[1] = UInt8((values[1] >> 16) & 0xFF)
+            result[2] = UInt8((values[1] >> 8) & 0xFF)
+            result[3] = UInt8(values[1] & 0xFF)
+        case 3:
+            guard values[0] <= 255, values[1] <= 255, values[2] <= 0xFFFF else { return nil }
+            result[0] = UInt8(values[0])
+            result[1] = UInt8(values[1])
+            result[2] = UInt8((values[2] >> 8) & 0xFF)
+            result[3] = UInt8(values[2] & 0xFF)
+        case 4:
+            guard values.allSatisfy({ $0 <= 255 }) else { return nil }
+            result[0] = UInt8(values[0])
+            result[1] = UInt8(values[1])
+            result[2] = UInt8(values[2])
+            result[3] = UInt8(values[3])
+        default:
+            return nil
+        }
+
+        return result
+    }
+
+    /// 是否为 IPv6 字面量：含 ":"，且只包含十六进制数字、冒号、点（IPv4 映射尾部）、方括号
+    private static func isIPv6Literal(_ host: String) -> Bool {
+        let h = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        guard h.contains(":") else { return false }
+        let hexDigits = CharacterSet(charactersIn: "0123456789abcdef:.ABCDEF")
+        guard h.rangeOfCharacter(from: hexDigits.inverted) == nil else { return false }
+        return true
+    }
+
+    /// IPv6 字面量是否为私有/危险地址。仅在 isIPv6Literal 返回 true 时调用，因此不会误判域名。
+    private static func isPrivateIPv6Literal(_ host: String) -> Bool {
+        let h = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        // 回环 ::1
+        if h == "::1" { return true }
+        // 未指定 ::
+        if h == "::" { return true }
+        // 链路本地 fe80::/10（前 10 位：1111111010）
+        if h.hasPrefix("fe80") || h.hasPrefix("fe9") || h.hasPrefix("fea") || h.hasPrefix("feb") {
+            return true
+        }
+        // 唯一本地地址 ULA fc00::/7（前 7 位：1111110，覆盖 fc00:: 到 fdff:...）
+        if h.hasPrefix("fc") || h.hasPrefix("fd") {
+            return true
+        }
+        // 组播 ff00::/8
+        if h.hasPrefix("ff") { return true }
+        // IPv4 映射 ::ffff:a.b.c/96 → 检查内嵌的 IPv4
+        if h.hasPrefix("::ffff:") {
+            let ipv4Part = String(h.dropFirst(7))
+            if let ipv4 = parseIPv4(ipv4Part) {
+                return isPrivateIPv4(ipv4)
+            }
+            return true
+        }
         return false
     }
 }
