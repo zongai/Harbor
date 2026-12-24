@@ -22,6 +22,7 @@
 		5C0200000000000000000065 /* CacheMaintenanceCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0100000000000000000065 /* CacheMaintenanceCoordinatorTests.swift */; };
 		5C0200000000000000000042 /* NetworkReachability.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0100000000000000000042 /* NetworkReachability.swift */; };
 		5C0200000000000000000043 /* BookSettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0100000000000000000043 /* BookSettingsViews.swift */; };
+		5C0200000000000000000068 /* ArticleStateCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0100000000000000000068 /* ArticleStateCoordinatorTests.swift */; };
 		5C0200000000000000000044 /* ContentBlockExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0100000000000000000044 /* ContentBlockExtractor.swift */; };
 		5C0100000000000000000042 /* NetworkReachability.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Services/NetworkReachability.swift"; sourceTree = "<group>"; };
 		5C0100000000000000000043 /* BookSettingsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/BookSettingsViews.swift"; sourceTree = "<group>"; };
@@ -42,6 +43,7 @@
 		5C0100000000000000000064 /* AIChatCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Services/AIChatCoordinator.swift"; sourceTree = "<group>"; };
 		5C0100000000000000000065 /* CacheMaintenanceCoordinatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HarborTests/CacheMaintenanceCoordinatorTests.swift"; sourceTree = "<group>"; };
 		5C0200000000000000000041 /* BookTranslationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0100000000000000000041 /* BookTranslationService.swift */; };
+		5C0100000000000000000068 /* ArticleStateCoordinatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HarborTests/ArticleStateCoordinatorTests.swift"; sourceTree = "<group>"; };
 		5C0100000000000000000041 /* BookTranslationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Services/BookTranslationService.swift"; sourceTree = "<group>"; };
 		5C0200000000000000000040 /* BookTTSController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0100000000000000000040 /* BookTTSController.swift */; };
 		5C0100000000000000000040 /* BookTTSController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Services/BookTTSController.swift"; sourceTree = "<group>"; };
@@ -171,10 +173,10 @@
 		5C000000000000000000004B /* Build configuration list for PBXNativeTarget "HarborTests" */ = {isa = XCConfigurationList; buildConfigurations = (5C000000000000000000004C, 5C000000000000000000004D); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
 		5C000000000000000000004C /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; GCC_OPTIMIZATION_LEVEL = 0; IPHONEOS_DEPLOYMENT_TARGET = 18.0; ONLY_ACTIVE_ARCH = YES; SDKROOT = iphoneos; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)"; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Harbor.app/Harbor"; }; name = Debug; };
 		5C000000000000000000004D /* Release */ = {isa = XCBuildConfiguration; buildSettings = {CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; IPHONEOS_DEPLOYMENT_TARGET = 18.0; ONLY_ACTIVE_ARCH = YES; SDKROOT = iphoneos; SWIFT_OPTIMIZATION_LEVEL = "-O"; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Harbor.app/Harbor"; }; name = Release; };
-		5C000000000000000000004E /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (5C0200000000000000000045, 5C0200000000000000000046, 5C0200000000000000000047, 5C0200000000000000000048, 5C0200000000000000000054, 5C0200000000000000000055, 5C0200000000000000000065, 5C0200000000000000000059); runOnlyForDeploymentPostprocessing = 0; };
+		5C000000000000000000004E /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (5C0200000000000000000045, 5C0200000000000000000046, 5C0200000000000000000047, 5C0200000000000000000048, 5C0200000000000000000054, 5C0200000000000000000055, 5C0200000000000000000065, 5C0200000000000000000068, 5C0200000000000000000059); runOnlyForDeploymentPostprocessing = 0; };
 		5C000000000000000000004F /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		5C0000000000000000000050 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		5C0000000000000000000051 /* HarborTests */ = {isa = PBXGroup; children = (5C0100000000000000000045, 5C0100000000000000000046, 5C0100000000000000000047, 5C0100000000000000000048, 5C0100000000000000000054, 5C0100000000000000000065); path = HarborTests; sourceTree = "<group>"; };
+		5C0000000000000000000051 /* HarborTests */ = {isa = PBXGroup; children = (5C0100000000000000000045, 5C0100000000000000000046, 5C0100000000000000000047, 5C0100000000000000000048, 5C0100000000000000000054, 5C0100000000000000000065, 5C0100000000000000000068); path = HarborTests; sourceTree = "<group>"; };
 		5C0000000000000000000052 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = 5C0000000000000000000005; targetProxy = 5C0000000000000000000053; };
 		5C0000000000000000000053 /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = 5C0000000000000000000001; proxyType = 1; remoteGlobalIDString = 5C0000000000000000000005; remoteInfo = Harbor; };
 	};

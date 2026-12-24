@@ -23,8 +23,6 @@ class AppStore: AIService.Runtime {
     private var _feedSectionsCacheToken: Int = 0
     private var _feedSectionsSnapshot: [(sectionID: String, group: FeedGroup?, feeds: [RSSFeed])] = []
 
-    /// article.id → feed.id（变更时维护，避免按 id 全库扫描）
-    private var articleIDToFeedID: [UUID: UUID] = [:]
 
     /// 会话 UI 进度域（独立 @Observable）
     let chrome = SessionChromeState()
@@ -488,9 +486,7 @@ class AppStore: AIService.Runtime {
 """
 
 
-    var readArticleLinks: Set<String> = []
     /// 收藏链接即时集（与 feeds 防抖分离）
-    var favoriteArticleLinks: Set<String> = []
 
     /// iCloud 同步开关（默认开）
     var iCloudSyncEnabled: Bool {
@@ -511,6 +507,27 @@ class AppStore: AIService.Runtime {
     /// iCloud 同步协调器（从 AppStore 迁出的独立职责）
     private(set) var iCloudSyncCoordinator: ICloudSyncCoordinator!
     /// 全文抓取协调器（从 AppStore 迁出的独立职责）
+    /// 文章状态协调器（已读/收藏/索引，从 AppStore 迁出的独立职责）
+    private(set) var articleStateCoordinator: ArticleStateCoordinator!
+
+    /// 已读链接集（转发给 articleStateCoordinator）
+    var readArticleLinks: Set<String> {
+        get { articleStateCoordinator.readLinks }
+        set { articleStateCoordinator.readLinks = newValue }
+    }
+
+    /// 收藏链接集（转发给 articleStateCoordinator）
+    var favoriteArticleLinks: Set<String> {
+        get { articleStateCoordinator.favoriteLinks }
+        set { articleStateCoordinator.favoriteLinks = newValue }
+    }
+
+    /// article.id → feed.id 索引（转发给 articleStateCoordinator）
+    var articleIDToFeedID: [UUID: UUID] {
+        get { articleStateCoordinator.articleIDToFeedID }
+        set { articleStateCoordinator.articleIDToFeedID = newValue }
+    }
+
     private(set) var articleContentCoordinator: ArticleContentCoordinator!
 
     init() {
@@ -523,6 +540,7 @@ class AppStore: AIService.Runtime {
             feedRefreshCoordinator = FeedRefreshCoordinator(store: self)
             aiChatCoordinator = AIChatCoordinator(store: self)
             cacheMaintenanceCoordinator = CacheMaintenanceCoordinator(store: self)
+        articleStateCoordinator = ArticleStateCoordinator(store: self)
             return
         }
         iCloudSyncCoordinator = ICloudSyncCoordinator(store: self)
@@ -530,6 +548,7 @@ class AppStore: AIService.Runtime {
         feedRefreshCoordinator = FeedRefreshCoordinator(store: self)
         aiChatCoordinator = AIChatCoordinator(store: self)
         cacheMaintenanceCoordinator = CacheMaintenanceCoordinator(store: self)
+        articleStateCoordinator = ArticleStateCoordinator(store: self)
         iCloudSyncCoordinator.start()
         _ = applyArticleBlacklist()
         if feeds.isEmpty { seedSampleData() }
@@ -548,7 +567,7 @@ class AppStore: AIService.Runtime {
         if defaultChatProviderID == nil {
             defaultChatProviderID = defaultSummaryProviderID ?? aiProviders.first?.id
         }
-        rebuildReadLinksFromArticles()
+        articleStateCoordinator.rebuildReadLinksFromArticles()
         purgeOldReadArticles()
         pruneFullContentCache()
     }
@@ -566,80 +585,6 @@ class AppStore: AIService.Runtime {
             }
         }
         return s
-    }
-
-    private func rebuildReadLinksFromArticles() {
-        for article in allArticles where article.isRead {
-            let key = Self.canonicalLink(article.link)
-            if !key.isEmpty { readArticleLinks.insert(key) }
-        }
-        persistReadLinks()
-    }
-
-    func persistReadLinks() {
-        FeedRepository.saveReadLinks(readArticleLinks)
-    }
-
-    private func loadReadLinks() {
-        readArticleLinks = FeedRepository.loadReadLinks()
-    }
-
-    func persistFavoriteLinks() {
-        FeedRepository.saveFavoriteLinks(favoriteArticleLinks)
-    }
-
-    private func loadFavoriteLinks() {
-        favoriteArticleLinks = FeedRepository.loadFavoriteLinks()
-    }
-
-    private func rememberFavoriteLink(_ link: String) {
-        let key = Self.canonicalLink(link)
-        guard !key.isEmpty else { return }
-        if favoriteArticleLinks.insert(key).inserted { persistFavoriteLinks() }
-    }
-
-    private func forgetFavoriteLink(_ link: String) {
-        let key = Self.canonicalLink(link)
-        guard !key.isEmpty else { return }
-        if favoriteArticleLinks.remove(key) != nil { persistFavoriteLinks() }
-    }
-
-    /// 启动或合并后：用即时链接集恢复已读/收藏（防抖窗口杀进程后的兜底）
-    private func applyFlagLinksToFeeds() {
-        guard !readArticleLinks.isEmpty || !favoriteArticleLinks.isEmpty else { return }
-        for i in feeds.indices {
-            for j in feeds[i].articles.indices {
-                let key = Self.canonicalLink(feeds[i].articles[j].link)
-                guard !key.isEmpty else { continue }
-                if readArticleLinks.contains(key) {
-                    feeds[i].articles[j].isRead = true
-                }
-                if favoriteArticleLinks.contains(key) {
-                    feeds[i].articles[j].isFavorite = true
-                }
-            }
-            feeds[i].unreadCount = feeds[i].articles.filter { !$0.isRead }.count
-        }
-        // 若收藏集为空则从现有 feeds 反填一次（迁移旧数据）
-        if favoriteArticleLinks.isEmpty {
-            for a in feeds.flatMap { $0.articles } where a.isFavorite {
-                let key = Self.canonicalLink(a.link)
-                if !key.isEmpty { favoriteArticleLinks.insert(key) }
-            }
-            if !favoriteArticleLinks.isEmpty { persistFavoriteLinks() }
-        }
-    }
-
-    private func rememberReadLink(_ link: String) {
-        let key = Self.canonicalLink(link)
-        guard !key.isEmpty else { return }
-        if readArticleLinks.insert(key).inserted { persistReadLinks() }
-    }
-
-    private func forgetReadLink(_ link: String) {
-        let key = Self.canonicalLink(link)
-        guard !key.isEmpty else { return }
-        if readArticleLinks.remove(key) != nil { persistReadLinks() }
     }
 
     var allArticles: [Article] {
@@ -663,26 +608,11 @@ class AppStore: AIService.Runtime {
     func articleSnapshot(id: UUID) -> Article? {
         guard let feedID = articleIDToFeedID[id] else {
             // 索引未命中时重建一次再试
-            rebuildArticleIndex()
+            articleStateCoordinator.rebuildArticleIndex()
             guard let feedID = articleIDToFeedID[id] else { return nil }
             return articleSnapshot(id: id, feedID: feedID)
         }
         return articleSnapshot(id: id, feedID: feedID)
-    }
-
-    private func rebuildArticleIndex() {
-        var map: [UUID: UUID] = [:]
-        map.reserveCapacity(feeds.reduce(0) { $0 + $1.articles.count })
-        for f in feeds {
-            for a in f.articles {
-                map[a.id] = f.id
-            }
-        }
-        articleIDToFeedID = map
-    }
-
-    func indexArticle(_ articleID: UUID, feedID: UUID) {
-        articleIDToFeedID[articleID] = feedID
     }
 
     private func recomputeUnreadCount(at feedIndex: Int) {
@@ -720,7 +650,7 @@ class AppStore: AIService.Runtime {
                     articleFlags.bump(feeds[i].articles[j].id)
                     articleFlagsEpoch &+= 1
                 }
-                rememberReadLink(feeds[i].articles[j].link)
+                articleStateCoordinator.rememberReadLink(feeds[i].articles[j].link)
             }
         }
         scheduleFeedsPersist()
@@ -735,7 +665,7 @@ class AppStore: AIService.Runtime {
                     articleFlags.bump(feeds[i].articles[j].id)
                     articleFlagsEpoch &+= 1
                 }
-                forgetReadLink(feeds[i].articles[j].link)
+                articleStateCoordinator.forgetReadLink(feeds[i].articles[j].link)
             }
         }
         scheduleFeedsPersist()
@@ -746,7 +676,7 @@ class AppStore: AIService.Runtime {
         var changed = false
         for j in feeds[i].articles.indices where !feeds[i].articles[j].isRead {
             feeds[i].articles[j].isRead = true
-            rememberReadLink(feeds[i].articles[j].link)
+            articleStateCoordinator.rememberReadLink(feeds[i].articles[j].link)
             changed = true
         }
         if changed {
@@ -764,9 +694,9 @@ class AppStore: AIService.Runtime {
                 feeds[i].articles[j].isFavorite.toggle()
                 if willFavorite {
                     boostInterest(from: feeds[i].articles[j])
-                    rememberFavoriteLink(feeds[i].articles[j].link)
+                    articleStateCoordinator.rememberFavoriteLink(feeds[i].articles[j].link)
                 } else {
-                    forgetFavoriteLink(feeds[i].articles[j].link)
+                    articleStateCoordinator.forgetFavoriteLink(feeds[i].articles[j].link)
                 }
                 articleFlags.bump(feeds[i].articles[j].id)
                 articleFlagsEpoch &+= 1
@@ -793,7 +723,7 @@ class AppStore: AIService.Runtime {
                 feeds[i].unreadCount += article.isRead ? -1 : 1
                 feeds[i].unreadCount = max(0, feeds[i].unreadCount)
             }
-            indexArticle(article.id, feedID: feeds[i].id)
+            articleStateCoordinator.indexArticle(article.id, feedID: feeds[i].id)
             articleFlags.bump(article.id)
         } else {
             for i in feeds.indices {
@@ -804,7 +734,7 @@ class AppStore: AIService.Runtime {
                         feeds[i].unreadCount += article.isRead ? -1 : 1
                         feeds[i].unreadCount = max(0, feeds[i].unreadCount)
                     }
-                    indexArticle(article.id, feedID: feeds[i].id)
+                    articleStateCoordinator.indexArticle(article.id, feedID: feeds[i].id)
                     articleFlags.bump(article.id)
                     break
                 }
@@ -813,8 +743,12 @@ class AppStore: AIService.Runtime {
         saveToStorage()
     }
 
+    func indexArticle(_ articleID: UUID, feedID: UUID) {
+        articleStateCoordinator.indexArticle(articleID, feedID: feedID)
+    }
+
     /// - Parameter persist: 批量翻译时可传 false，结束后再统一 saveToStorage，避免每批写盘
-    func applyListTranslations(
+    func applyListTranslations
         _ updates: [(id: UUID, title: String?, summary: String?)],
         persist: Bool = true
     ) {
@@ -1297,7 +1231,7 @@ class AppStore: AIService.Runtime {
         }
         if touched {
             articleFlagsEpoch &+= 1
-            rebuildArticleIndex()
+            articleStateCoordinator.rebuildArticleIndex()
         }
     }
 
@@ -2027,7 +1961,7 @@ class AppStore: AIService.Runtime {
             }
         }
         if marked > 0 {
-            persistReadLinks()
+            articleStateCoordinator.persistReadLinks()
             saveToStorage()
         }
         return marked
@@ -3580,7 +3514,7 @@ class AppStore: AIService.Runtime {
                    !article.isRead,
                    score < lowInterestThreshold {
                     feeds[i].articles[j].isRead = true
-                    rememberReadLink(feeds[i].articles[j].link)
+                    articleStateCoordinator.rememberReadLink(feeds[i].articles[j].link)
                     changed = true
                 }
             }
@@ -4065,8 +3999,8 @@ class AppStore: AIService.Runtime {
             PersistenceQueue.shared.sync {
                 FeedRepository.saveFeeds(feeds)
             }
-            persistReadLinks()
-            persistFavoriteLinks()
+            articleStateCoordinator.persistReadLinks()
+            articleStateCoordinator.persistFavoriteLinks()
             // 已读/收藏路径：长防抖推 iCloud，避免每次点已读都全量推
             scheduleICloudPush(kind: .readState)
         }
@@ -4083,8 +4017,8 @@ class AppStore: AIService.Runtime {
         PersistenceQueue.shared.sync {
             FeedRepository.saveFeeds(feeds)
         }
-        persistReadLinks()
-        persistFavoriteLinks()
+        articleStateCoordinator.persistReadLinks()
+        articleStateCoordinator.persistFavoriteLinks()
     }
 
     func saveToStorage() {
@@ -4100,8 +4034,8 @@ class AppStore: AIService.Runtime {
         }
         FeedRepository.saveGroups(groups)
         persistCollapsedGroups()
-        persistReadLinks()
-        persistFavoriteLinks()
+        articleStateCoordinator.persistReadLinks()
+        articleStateCoordinator.persistFavoriteLinks()
         SettingsRepository.save(makePersistedSettings())
         OfflineCache.saveChatConversations(chatConversations)
         scheduleICloudPush(kind: .catalog)
@@ -4120,10 +4054,10 @@ class AppStore: AIService.Runtime {
         }
         groups = FeedRepository.loadGroups()
         loadCollapsedGroups()
-        loadReadLinks()
-        loadFavoriteLinks()
-        applyFlagLinksToFeeds()
-        rebuildArticleIndex()
+        articleStateCoordinator.loadReadLinks()
+        articleStateCoordinator.loadFavoriteLinks()
+        articleStateCoordinator.applyFlagLinksToFeeds()
+        articleStateCoordinator.rebuildArticleIndex()
         applyPersistedSettings(SettingsRepository.load())
         if let loaded = OfflineCache.loadChatConversations() {
             chatConversations = loaded.sorted { $0.updatedAt > $1.updatedAt }

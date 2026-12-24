@@ -204,8 +204,8 @@ final class ICloudSyncCoordinator {
 
         FeedRepository.saveFeeds(store.feeds)
         FeedRepository.saveGroups(store.groups)
-        store.persistReadLinks()
-        store.persistFavoriteLinks()
+        store.articleStateCoordinator.persistReadLinks()
+        store.articleStateCoordinator.persistFavoriteLinks()
         SettingsRepository.save(store.makePersistedSettings())
     }
 
