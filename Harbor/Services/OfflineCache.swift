@@ -118,20 +118,45 @@ enum OfflineCache {
         return copy
     }
 
-    static func loadFeeds() -> [RSSFeed]? {
+    /// 加载结果：区分不存在（全新安装）/ 成功 / 失败（文件损坏）
+    enum FeedsLoadResult {
+        case notExists      // 全新安装，无 feeds.json
+        case success([RSSFeed])
+        case failure(Error) // 文件存在但解码失败
+    }
+
+    /// 加载订阅，区分不存在/成功/失败。失败时不自动恢复，由调用方决定是否备份并禁止写盘。
+    static func loadFeeds() -> FeedsLoadResult {
         // 1) 磁盘主存储
-        if let data = try? Data(contentsOf: feedsFileURL),
-           let feeds = try? JSONDecoder().decode([RSSFeed].self, from: data) {
-            return feeds
+        guard FileManager.default.fileExists(atPath: feedsFileURL.path) else {
+            return .notExists
         }
-        // 2) 迁移旧 UserDefaults
-        if let data = UserDefaults.standard.data(forKey: "feeds"),
-           let feeds = try? JSONDecoder().decode([RSSFeed].self, from: data) {
-            saveFeeds(feeds)
-            UserDefaults.standard.removeObject(forKey: "feeds")
-            return feeds
+        do {
+            let data = try Data(contentsOf: feedsFileURL)
+            let feeds = try JSONDecoder().decode([RSSFeed].self, from: data)
+            return .success(feeds)
+        } catch {
+            // 2) 迁移旧 UserDefaults（磁盘文件损坏时尝试旧格式）
+            if let udData = UserDefaults.standard.data(forKey: "feeds"),
+               let feeds = try? JSONDecoder().decode([RSSFeed].self, from: udData) {
+                saveFeeds(feeds)
+                UserDefaults.standard.removeObject(forKey: "feeds")
+                return .success(feeds)
+            }
+            return .failure(error)
         }
-        return nil
+    }
+
+    /// 将损坏的 feeds.json 备份为带时间戳的副本，返回备份 URL
+    @discardableResult
+    static func backupFeedsFile() -> URL? {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: feedsFileURL.path) else { return nil }
+        let ts = Int(Date().timeIntervalSince1970)
+        let backup = feedsFileURL.deletingLastPathComponent()
+            .appendingPathComponent("feeds_failed_\(ts).json", isDirectory: false)
+        try? fm.copyItem(at: feedsFileURL, to: backup)
+        return backup
     }
 
     private struct LightFeed: Codable {
