@@ -18,6 +18,11 @@ enum FeedRepository {
         OfflineCache.saveFeeds(feeds)
     }
 
+    /// 抛错版本的 saveFeeds，供持久化协议使用
+    static func saveFeedsThrowing(_ feeds: [RSSFeed]) throws {
+        try OfflineCache.saveFeedsThrowing(feeds)
+    }
+
     // MARK: Groups
 
     static func loadGroups() -> [FeedGroup] {
@@ -32,6 +37,14 @@ enum FeedRepository {
         if let data = try? JSONEncoder().encode(groups) {
             UserDefaults.standard.set(data, forKey: groupsKey)
         }
+    }
+
+    /// 抛错版本的 saveGroups
+    static func saveGroupsThrowing(_ groups: [FeedGroup]) throws {
+        guard let data = try? JSONEncoder().encode(groups) else {
+            throw PersistenceError.invalidData
+        }
+        UserDefaults.standard.set(data, forKey: groupsKey)
     }
 
     // MARK: Collapse UI state
@@ -52,6 +65,12 @@ enum FeedRepository {
         UserDefaults.standard.set(isUngroupedCollapsed, forKey: ungroupedCollapsedKey)
     }
 
+    /// 抛错版本的 saveCollapsedState
+    static func saveCollapsedStateThrowing(groupIDs: Set<UUID>, isUngroupedCollapsed: Bool) throws {
+        UserDefaults.standard.set(groupIDs.map(\.uuidString), forKey: collapsedKey)
+        UserDefaults.standard.set(isUngroupedCollapsed, forKey: ungroupedCollapsedKey)
+    }
+
     // MARK: Read links（即时写入，不依赖 feeds 防抖）
 
     static func loadReadLinks() -> Set<String> {
@@ -65,6 +84,11 @@ enum FeedRepository {
         UserDefaults.standard.set(Array(links), forKey: readLinksKey)
     }
 
+    /// 抛错版本的 saveReadLinks
+    static func saveReadLinksThrowing(_ links: Set<String>) throws {
+        UserDefaults.standard.set(Array(links), forKey: readLinksKey)
+    }
+
     // MARK: Favorite links（即时写入，防抖窗口内杀进程不丢收藏）
 
     static func loadFavoriteLinks() -> Set<String> {
@@ -75,6 +99,11 @@ enum FeedRepository {
     }
 
     static func saveFavoriteLinks(_ links: Set<String>) {
+        UserDefaults.standard.set(Array(links), forKey: favoriteLinksKey)
+    }
+
+    /// 抛错版本的 saveFavoriteLinks
+    static func saveFavoriteLinksThrowing(_ links: Set<String>) throws {
         UserDefaults.standard.set(Array(links), forKey: favoriteLinksKey)
     }
 }

@@ -4790,7 +4790,10 @@ class AppStore: AIService.Runtime {
             guard !Task.isCancelled else { return }
             pendingFeedsPersistTask = nil
             evacuateAllHeavyBodiesInMemory()
-            FeedRepository.saveFeeds(feeds)
+            // 持久化串行化：确保旧快照不覆盖新数据
+            PersistenceQueue.shared.sync {
+                FeedRepository.saveFeeds(feeds)
+            }
             persistReadLinks()
             persistFavoriteLinks()
             // 已读/收藏路径：长防抖推 iCloud，避免每次点已读都全量推
@@ -4805,7 +4808,10 @@ class AppStore: AIService.Runtime {
         pendingFeedsPersistTask?.cancel()
         pendingFeedsPersistTask = nil
         evacuateAllHeavyBodiesInMemory()
-        FeedRepository.saveFeeds(feeds)
+        // 持久化串行化
+        PersistenceQueue.shared.sync {
+            FeedRepository.saveFeeds(feeds)
+        }
         persistReadLinks()
         persistFavoriteLinks()
     }
@@ -4817,7 +4823,10 @@ class AppStore: AIService.Runtime {
         evacuateAllHeavyBodiesInMemory()
         // 加载失败时禁止写 feeds
         guard !feedsLoadFailed else { return }
-        FeedRepository.saveFeeds(feeds)
+        // 持久化串行化：保证 feeds 写入顺序
+        PersistenceQueue.shared.sync {
+            FeedRepository.saveFeeds(feeds)
+        }
         FeedRepository.saveGroups(groups)
         persistCollapsedGroups()
         persistReadLinks()
