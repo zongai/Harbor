@@ -74,11 +74,77 @@ enum MinimalZip {
         return entries
     }
 
+    // MARK: - 安全限制（防拒绝服务与路径穿越）
+
+    /// 单包最大条目数：正常带插图电子书远小于此值，足以容纳常见 EPUB
+    static let maxEntryCount = 10_000
+    /// 单条目最大解压后大小（64 MiB）：避免单个条目炸破内存
+    static let maxEntryUncompressedSize = 64 * 1024 * 1024
+    /// 整包最大解压后总大小（512 MiB）：避免解压炸弹撑爆磁盘/内存
+    static let maxTotalUncompressedSize = 512 * 1024 * 1024
+
+    /// 拒绝解压到目标目录之外的条目：空名、绝对路径、含 `..` 的路径段，或标准化后不在目录内。
+    /// 若任一条目不安全，整包抛错，不做部分解压。
     static func extract(entries: [Entry], to directory: URL) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        // 预检：条目数
+        guard entries.count <= maxEntryCount else {
+            throw BookImportError.unzipFailed("条目数超限（\(entries.count) > \(maxEntryCount)）")
+        }
+
+        // 先校验所有条目的目标路径是否安全，再真正写盘；确保整包成功或整体失败
+        var resolvedTargets: [(entry: Entry, dest: URL)] = []
+        resolvedTargets.reserveCapacity(entries.count)
+        var totalUncompressed: Int64 = 0
+
         for e in entries {
-            let dest = directory.appendingPathComponent(e.name)
+            // 1) 拒绝空名
+            let trimmed = e.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                throw BookImportError.unzipFailed("条目名为空")
+            }
+            // 2) 拒绝绝对路径（以 / 开头 或盘符如 C:/）
+            if trimmed.hasPrefix("/") || trimmed.first.map({ $0.isLetter && trimmed.count > 1 && trimmed[trimmed.index(after: trimmed.startIndex)] == ":" }) == true {
+                throw BookImportError.unzipFailed("拒绝绝对路径条目：\(e.name)")
+            }
+            // 3) 拒绝任何 .. 路径段（在标准化前就拦截）
+            let segments = trimmed.split(separator: "/", omittingEmptySubsequences: false)
+            if segments.contains(where: { $0 == ".." }) {
+                throw BookImportError.unzipFailed("条目含 .. 路径段：\(e.name)")
+            }
+            // 反斜杠视为目录分隔符后再检查 ..（Windows 风格路径穿越）
+            let backslashSegments = trimmed.split(separator: "\\", omittingEmptySubsequences: false)
+            if backslashSegments.contains(where: { $0 == ".." }) {
+                throw BookImportError.unzipFailed("条目含反斜杠 .. 路径段：\(e.name)")
+            }
+
+            // 4) 构造目标 URL 并标准化，必须在解压目录以内。
+            //    路径尚未写盘，故用 standardizingPath() 比较字符串前缀，
+            //    并配合前面已拦截的 .. 段与绝对路径，形成多重防线。
+            let dest = directory.appendingPathComponent(trimmed, isDirectory: false)
+            let destStandardized = dest.standardizingPath.path
+            let dirStandardized = directory.standardizingPath.path
+            guard destStandardized.hasPrefix(dirStandardized + "/") || destStandardized == dirStandardized else {
+                throw BookImportError.unzipFailed("条目逃出解压目录：\(e.name)")
+            }
+
+            // 5) 大小累积（按声明的未压缩大小；deflate 实际会在 inflate 时再次检查）
+            let declared = Int64(e.data.count)
+            totalUncompressed += declared
+            guard totalUncompressed <= maxTotalUncompressedSize else {
+                throw BookImportError.unzipFailed("总解压大小超限（> \(maxTotalUncompressedSize / 1024 / 1024) MiB）")
+            }
+            guard declared <= maxEntryUncompressedSize else {
+                throw BookImportError.unzipFailed("单条目大小超限：\(e.name)")
+            }
+
+            resolvedTargets.append((e, dest))
+        }
+
+        // 所有条目校验通过后，再执行真正的写盘；inflate 循环中再次检查单条目解压大小
+        for (e, dest) in resolvedTargets {
             let parent = dest.deletingLastPathComponent()
             try fm.createDirectory(at: parent, withIntermediateDirectories: true)
             try e.data.write(to: dest, options: [.atomic])

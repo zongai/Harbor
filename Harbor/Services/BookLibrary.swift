@@ -78,29 +78,35 @@ final class BookLibrary {
         }
         try FileManager.default.copyItem(at: sourceURL, to: destEPUB)
 
-        let parseResult = try await Task.detached(priority: .userInitiated) {
-            try EPUBParser.parse(epubURL: destEPUB, bookID: bookID)
-        }.value
+        do {
+            let parseResult = try await Task.detached(priority: .userInitiated) {
+                try EPUBParser.parse(epubURL: destEPUB, bookID: bookID)
+            }.value
 
-        let extractDir = dir.appendingPathComponent("extracted", isDirectory: true)
-        let entries = try await Task.detached(priority: .userInitiated) {
-            try MinimalZip.entries(from: destEPUB)
-        }.value
-        try MinimalZip.extract(entries: entries, to: extractDir)
+            let extractDir = dir.appendingPathComponent("extracted", isDirectory: true)
+            let entries = try await Task.detached(priority: .userInitiated) {
+                try MinimalZip.entries(from: destEPUB)
+            }.value
+            try MinimalZip.extract(entries: entries, to: extractDir)
 
-        var book = parseResult.book
-        if let cover = parseResult.coverData, let name = book.coverFileName {
-            try? cover.write(to: dir.appendingPathComponent(name), options: [.atomic])
+            var book = parseResult.book
+            if let cover = parseResult.coverData, let name = book.coverFileName {
+                try? cover.write(to: dir.appendingPathComponent(name), options: [.atomic])
+            }
+
+            let metaURL = dir.appendingPathComponent("metadata.json")
+            if let data = try? JSONEncoder().encode(book) {
+                try? data.write(to: metaURL, options: [.atomic])
+            }
+
+            books.insert(book, at: 0)
+            saveIndex()
+            return book
+        } catch {
+            // 导入失败时删除已创建的书籍目录，不留残留
+            try? FileManager.default.removeItem(at: dir)
+            throw error
         }
-
-        let metaURL = dir.appendingPathComponent("metadata.json")
-        if let data = try? JSONEncoder().encode(book) {
-            try? data.write(to: metaURL, options: [.atomic])
-        }
-
-        books.insert(book, at: 0)
-        saveIndex()
-        return book
     }
 
     func deleteBook(id: UUID) {
