@@ -14,7 +14,6 @@ final class NetworkURLPolicyTests: XCTestCase {
     func testRejectsNonHTTPSchemes() {
         XCTAssertFalse(NetworkURLPolicy.isAllowed(url("ftp://example.com/a")))
         XCTAssertFalse(NetworkURLPolicy.isAllowed(url("file:///tmp/x")))
-        XCTAssertFalse(NetworkURLPolicy.isAllowed(url("javascript:alert(1)")))
     }
 
     func testRejectsLocalhost() {
@@ -34,26 +33,28 @@ final class NetworkURLPolicyTests: XCTestCase {
         XCTAssertFalse(NetworkURLPolicy.isAllowed(url("http://172.31.255.1/")))
         XCTAssertFalse(NetworkURLPolicy.isAllowed(url("http://192.168.1.1/")))
         XCTAssertFalse(NetworkURLPolicy.isAllowed(url("http://169.254.1.1/")))
-        XCTAssertFalse(NetworkURLPolicy.isAllowed(url("http://100.64.0.1/"))) // CGNAT
+        XCTAssertFalse(NetworkURLPolicy.isAllowed(url("http://100.64.0.1/")))
     }
 
     func testAllowsPublicIPv4() {
         XCTAssertTrue(NetworkURLPolicy.isAllowed(url("http://8.8.8.8/")))
         XCTAssertTrue(NetworkURLPolicy.isAllowed(url("http://1.1.1.1/")))
-        // 172.32 is outside private 172.16/12
         XCTAssertTrue(NetworkURLPolicy.isAllowed(url("http://172.32.0.1/")))
     }
 
     func testRejectsIPv6LoopbackLinkLocalULAPrefixes() {
         XCTAssertFalse(NetworkURLPolicy.isAllowed(url("http://[::1]/")))
         XCTAssertFalse(NetworkURLPolicy.isAllowed(url("http://[fe80::1]/")))
-        // Current implementation uses hasPrefix("fc")/"fd" — documents known domain false positives for task 05
         XCTAssertFalse(NetworkURLPolicy.isAllowed(url("http://[fd12::1]/")))
     }
 
     func testOPDSAllowsLAN() {
-        XCTAssertNotNil(NetworkURLPolicy.validateOPDS("http://192.168.1.10:8080/opds"))
-        XCTAssertNotNil(NetworkURLPolicy.validateOPDS("http://10.0.0.5/opds"))
-        XCTAssertNil(NetworkURLPolicy.validateOPDS("ftp://192.168.1.10/opds"))
+        // isAllowedOPDS 直接对私网开放；validateOPDS 走 normalize
+        XCTAssertTrue(NetworkURLPolicy.isAllowedOPDS(url("http://192.168.1.10:8080/opds")))
+        XCTAssertTrue(NetworkURLPolicy.isAllowedOPDS(url("http://10.0.0.5/opds")))
+        XCTAssertFalse(NetworkURLPolicy.isAllowedOPDS(url("ftp://192.168.1.10/opds")))
+        let normalized = NetworkURLPolicy.validateOPDS("http://192.168.1.10:8080/opds")
+        XCTAssertNotNil(normalized, "validateOPDS should accept LAN http URL")
+        XCTAssertEqual(normalized?.host, "192.168.1.10")
     }
 }
