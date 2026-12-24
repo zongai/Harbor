@@ -10,8 +10,8 @@ enum FeedRepository {
 
     // MARK: Feeds
 
-    static func loadFeeds() -> [RSSFeed] {
-        OfflineCache.loadFeeds() ?? []
+    static func loadFeeds() -> OfflineCache.FeedsLoadResult {
+        OfflineCache.loadFeeds()
     }
 
     static func saveFeeds(_ feeds: [RSSFeed]) {

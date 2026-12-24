@@ -8,6 +8,8 @@ class AppStore: AIService.Runtime {
     // MARK: - 订阅数据域（与 SessionChrome 分观察）
     var feeds: [RSSFeed] = []
     var groups: [FeedGroup] = []
+    /// 加载失败时禁止写 feeds；由 handleFeedsLoadFailure 置位
+    private(set) var feedsLoadFailed = false
     var collapsedGroupIDs: Set<UUID> = []
     var isUngroupedCollapsed: Bool = false
     var selectedFeedID: UUID?
@@ -4778,6 +4780,8 @@ class AppStore: AIService.Runtime {
     /// - 正文：OfflineCache HTML 在 evacuate / saveFeeds 时落盘
     /// - feeds.json：合并后的元数据（标题/摘要/标志），杀进程最多丢防抖间隔内的非标志字段
     private func scheduleFeedsPersist() {
+        // 加载失败时禁止写 feeds，防止覆盖原损坏文件
+        guard !feedsLoadFailed else { return }
         pendingFeedsPersistTask?.cancel()
         pendingFeedsPersistTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: Self.feedsPersistDelayNs)
@@ -4794,6 +4798,8 @@ class AppStore: AIService.Runtime {
 
     /// 立即写入待定的 feeds（进入后台 / 完整 save / 刷新结束）
     func flushPendingFeedsPersist() {
+        // 加载失败时禁止写 feeds，防止覆盖原损坏文件
+        guard !feedsLoadFailed else { return }
         pendingFeedsPersistTask?.cancel()
         pendingFeedsPersistTask = nil
         evacuateAllHeavyBodiesInMemory()
@@ -4807,6 +4813,8 @@ class AppStore: AIService.Runtime {
         pendingFeedsPersistTask?.cancel()
         pendingFeedsPersistTask = nil
         evacuateAllHeavyBodiesInMemory()
+        // 加载失败时禁止写 feeds
+        guard !feedsLoadFailed else { return }
         FeedRepository.saveFeeds(feeds)
         FeedRepository.saveGroups(groups)
         persistCollapsedGroups()
@@ -4818,7 +4826,16 @@ class AppStore: AIService.Runtime {
     }
 
     func loadFromStorage() {
-        feeds = FeedRepository.loadFeeds()
+        switch OfflineCache.loadFeeds() {
+        case .notExists:
+            feeds = []  // 全新安装，无 feeds.json，保持空
+        case .success(let loadedFeeds):
+            feeds = loadedFeeds
+        case .failure(let error):
+            // 加载失败：备份原文件，本次会话禁止写 feeds，禁止 iCloud 推送与合并
+            handleFeedsLoadFailure(error)
+            feeds = []  // 不覆盖原文件，内存中置空以避免崩溃
+        }
         groups = FeedRepository.loadGroups()
         loadCollapsedGroups()
         loadReadLinks()
@@ -4832,6 +4849,21 @@ class AppStore: AIService.Runtime {
         // 启动后剥离已落盘的大正文，降低常驻内存；并纠正无缓存的误标全文
         evacuateAllHeavyBodiesInMemory()
         recoverOrphanFullContentFlags()
+    }
+
+    /// 加载失败处理：将原文件复制为带时间戳的备份；置位 feedsLoadFailed 禁止本次会话写 feeds 与 iCloud 推送；向用户显示提示
+    private func handleFeedsLoadFailure(_ error: Error) {
+        feedsLoadFailed = true
+        // 备份原损坏文件为带时间戳的副本
+        let fm = FileManager.default
+        let damaged = OfflineCache.feedsFileURL
+        let ts = Int(Date().timeIntervalSince1970)
+        let backup = damaged.deletingLastPathComponent()
+            .appendingPathComponent("feeds_failed_\(ts).json", isDirectory: false)
+        if fm.fileExists(atPath: damaged.path) {
+            try? fm.copyItem(at: damaged, to: backup)
+        }
+        iCloudLastSyncText = "订阅加载失败，已备份原文件：\(error.localizedDescription)"
     }
 
     // MARK: - iCloud 同步
@@ -4866,7 +4898,7 @@ class AppStore: AIService.Runtime {
     }
 
     func scheduleICloudPush(kind: ICloudPushKind = .catalog) {
-        guard ICloudSyncService.isEnabled, !isApplyingICloud else { return }
+        guard ICloudSyncService.isEnabled, !isApplyingICloud, !feedsLoadFailed else { return }
         iCloudPushTask?.cancel()
         let delay = kind.delayNs
         iCloudPushTask = Task { @MainActor in
@@ -4877,7 +4909,7 @@ class AppStore: AIService.Runtime {
     }
 
     func pushToICloudNow() {
-        guard ICloudSyncService.isEnabled, !isApplyingICloud else { return }
+        guard ICloudSyncService.isEnabled, !isApplyingICloud, !feedsLoadFailed else { return }
         let settingsData = try? JSONEncoder().encode(makePersistedSettingsForCloud())
         let favoriteLinks = feeds.flatMap { $0.articles }.filter(\.isFavorite).map(\.link)
         ICloudSyncService.push(
@@ -4893,7 +4925,7 @@ class AppStore: AIService.Runtime {
     }
 
     func pullICloudIfNeeded() {
-        guard ICloudSyncService.isEnabled else { return }
+        guard ICloudSyncService.isEnabled, !feedsLoadFailed else { return }
         guard let snap = ICloudSyncService.pullIfNewer() else {
             refreshICloudStatusText()
             return
