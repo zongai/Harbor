@@ -1,0 +1,19 @@
+{
+  "id" : "11111111-2222-3333-4444-555555555555",
+  "title" : "Compat Feed",
+  "url" : "https://example.com/feed.xml",
+  "faviconURL" : "https://example.com/favicon.ico",
+  "unreadCount" : 2,
+  "articles" : [
+  ],
+  "lastFetched" : 725846400.0,
+  "groupID" : null,
+  "fetchFullContentEnabled" : true,
+  "fetchCommentsEnabled" : false,
+  "faviconFetchDone" : true,
+  "autoTranslateEnabled" : true,
+  "useFullContentURLPrefix" : false,
+  "summaryPromptPresetID" : "global",
+  "sortOrder" : 3,
+  "lastRefreshError" : null
+}

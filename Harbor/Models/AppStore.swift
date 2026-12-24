@@ -505,6 +505,10 @@ class AppStore: AIService.Runtime {
     private var isApplyingICloud = false
 
     init() {
+        // 单元测试宿主启动 App 时跳过读盘 / iCloud / 清理，避免污染真实数据与副作用
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+            return
+        }
         loadFromStorage()
         startICloudSync()
         _ = applyArticleBlacklist()
