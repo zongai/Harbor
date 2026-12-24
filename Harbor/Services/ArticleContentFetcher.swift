@@ -66,7 +66,10 @@ enum ArticleContentFetcher {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await URLSession.shared.data(for: request)
+            (data, response) = try await LimitedURLSession.data(
+                for: request,
+                limit: ResponseSizeLimit.fullContent
+            )
         } catch {
             throw FetchError.network(error.localizedDescription)
         }
@@ -250,7 +253,10 @@ enum ArticleContentFetcher {
 
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await URLSession.shared.data(for: request)
+            (data, response) = try await LimitedURLSession.data(
+                for: request,
+                limit: ResponseSizeLimit.fullContent
+            )
         } catch {
             if let cached = OfflineCache.loadArticleHTML(link: urlString), !cached.isEmpty {
                 let len = HTMLUtils.stripTags(cached).count
@@ -355,7 +361,10 @@ enum ArticleContentFetcher {
         )
         request.setValue(pageURL.absoluteString, forHTTPHeaderField: "Referer")
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await LimitedURLSession.data(
+                for: request,
+                limit: ResponseSizeLimit.fullContent
+            )
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                 return nil
             }
@@ -468,7 +477,10 @@ enum ArticleContentFetcher {
         request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await LimitedURLSession.data(
+                for: request,
+                limit: ResponseSizeLimit.fullContent
+            )
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                 return nil
             }
@@ -535,7 +547,10 @@ enum ArticleContentFetcher {
 
         let data: Data
         do {
-            let (d, response) = try await URLSession.shared.data(for: request)
+            let (d, response) = try await LimitedURLSession.data(
+                for: request,
+                limit: ResponseSizeLimit.fullContent
+            )
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
             data = d
         } catch {

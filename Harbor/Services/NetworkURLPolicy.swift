@@ -101,6 +101,21 @@ enum NetworkURLPolicy {
         return true
     }
 
+    /// 供 RedirectValidatingDelegate 使用：判断主机是否为私网/危险地址（仅 IP 字面量）
+    static func isPrivateHost(_ host: String) -> Bool {
+        let h = host.lowercased()
+        if h == "localhost" || h.hasSuffix(".localhost") { return true }
+        if h.hasSuffix(".local") { return true }
+        if h == "0.0.0.0" { return true }
+        if let ipv4 = parseIPv4(h) {
+            return isPrivateIPv4(ipv4)
+        }
+        if isIPv6Literal(h) {
+            return isPrivateIPv6Literal(h)
+        }
+        return false
+    }
+
     // MARK: - Private
 
     private static func looksLikePrivateIPv4Host(_ host: String) -> Bool {
