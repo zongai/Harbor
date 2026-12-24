@@ -19,7 +19,7 @@ final class ICloudSyncCoordinator {
     private(set) var isApplyingICloud = false
 
     /// 加载失败时禁止写 feeds
-    private(set) var feedsLoadFailed = false
+    internal(set) var feedsLoadFailed = false
 
     /// 本地删除的订阅墓碑
     private(set) var localTombstones: [ICloudSyncService.Tombstone] = []

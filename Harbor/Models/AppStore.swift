@@ -17,7 +17,7 @@ class AppStore: AIService.Runtime {
     var isUngroupedCollapsed: Bool = false
     var selectedFeedID: UUID?
     /// 文章已读/收藏等标志变更序号
-    private(set) var articleFlagsEpoch: UInt64 = 0
+    var articleFlagsEpoch: UInt64 = 0
 
     /// 订阅列表 section 快照缓存（仅 token 变化时重建）
     private var _feedSectionsCacheToken: Int = 0
@@ -383,6 +383,8 @@ class AppStore: AIService.Runtime {
     private(set) var feedRefreshCoordinator: FeedRefreshCoordinator!
     /// AI 对话协调器（从 AppStore 迁出的独立职责）
     private(set) var aiChatCoordinator: AIChatCoordinator!
+    /// 缓存维护协调器（从 AppStore 迁出的独立职责）
+    private(set) var cacheMaintenanceCoordinator: CacheMaintenanceCoordinator!
     /// 已读/收藏等引起的 feeds 全量落盘防抖任务
     private var pendingFeedsPersistTask: Task<Void, Never>?
     private static let feedsPersistDelayNs: UInt64 = 1_200_000_000
@@ -486,9 +488,9 @@ class AppStore: AIService.Runtime {
 """
 
 
-    private var readArticleLinks: Set<String> = []
+    var readArticleLinks: Set<String> = []
     /// 收藏链接即时集（与 feeds 防抖分离）
-    private var favoriteArticleLinks: Set<String> = []
+    var favoriteArticleLinks: Set<String> = []
 
     /// iCloud 同步开关（默认开）
     var iCloudSyncEnabled: Bool {
@@ -520,12 +522,14 @@ class AppStore: AIService.Runtime {
             articleContentCoordinator = ArticleContentCoordinator(store: self)
             feedRefreshCoordinator = FeedRefreshCoordinator(store: self)
             aiChatCoordinator = AIChatCoordinator(store: self)
+            cacheMaintenanceCoordinator = CacheMaintenanceCoordinator(store: self)
             return
         }
         iCloudSyncCoordinator = ICloudSyncCoordinator(store: self)
         articleContentCoordinator = ArticleContentCoordinator(store: self)
         feedRefreshCoordinator = FeedRefreshCoordinator(store: self)
         aiChatCoordinator = AIChatCoordinator(store: self)
+        cacheMaintenanceCoordinator = CacheMaintenanceCoordinator(store: self)
         iCloudSyncCoordinator.start()
         _ = applyArticleBlacklist()
         if feeds.isEmpty { seedSampleData() }
@@ -572,7 +576,7 @@ class AppStore: AIService.Runtime {
         persistReadLinks()
     }
 
-    private func persistReadLinks() {
+    func persistReadLinks() {
         FeedRepository.saveReadLinks(readArticleLinks)
     }
 
@@ -580,7 +584,7 @@ class AppStore: AIService.Runtime {
         readArticleLinks = FeedRepository.loadReadLinks()
     }
 
-    private func persistFavoriteLinks() {
+    func persistFavoriteLinks() {
         FeedRepository.saveFavoriteLinks(favoriteArticleLinks)
     }
 
@@ -677,7 +681,7 @@ class AppStore: AIService.Runtime {
         articleIDToFeedID = map
     }
 
-    private func indexArticle(_ articleID: UUID, feedID: UUID) {
+    func indexArticle(_ articleID: UUID, feedID: UUID) {
         articleIDToFeedID[articleID] = feedID
     }
 
@@ -685,9 +689,6 @@ class AppStore: AIService.Runtime {
         guard feeds.indices.contains(feedIndex) else { return }
         feeds[feedIndex].unreadCount = feeds[feedIndex].articles.reduce(0) { $0 + ($1.isRead ? 0 : 1) }
     }
-
-    /// 超过此长度的正文/译文不进列表内存，只按 link 存 Offline cache
-    private static let heavyBodyThreshold = 400
 
     /// 按需从 OfflineCache 按 **规范化 link** 水合正文与译文（阅读/翻译唯一读路径）。
     /// 注意：缓存里可能是 RSS 摘要（evacuate 落盘），**不得**因此把 `hasFullContent` 标为 true，
@@ -706,58 +707,8 @@ class AppStore: AIService.Runtime {
         return a
     }
 
-    /// 列表侧只保留元数据：正文/大译文写入 cache 后从内存清空（读写统一走 Offline cache）。
-    /// **不得**在仅因长度落盘时把 `hasFullContent` 标为 true——否则会阻断真实全文抓取，且缓存未命中时正文永久空白。
-    private func evacuateHeavyBodies(in article: inout Article) {
-        let content = article.content
-        if !content.isEmpty, content.count >= Self.heavyBodyThreshold {
-            OfflineCache.persistArticleBody(link: article.link, html: content)
-            article.content = ""
-        } else if article.hasFullContent, !content.isEmpty {
-            // 已确认全文：落盘后清内存，读路径走 cache
-            OfflineCache.persistArticleBody(link: article.link, html: content)
-            article.content = ""
-        }
-        if let translated = article.translatedContent, translated.count >= Self.heavyBodyThreshold {
-            OfflineCache.saveTranslatedHTML(link: article.link, html: translated)
-            article.translatedContent = nil
-        }
-    }
 
-    /// 刷新合并后的文章：不把 RSS/全文 content 留在列表内存
-    private func metadataOnly(_ article: Article) -> Article {
-        var a = article
-        evacuateHeavyBodies(in: &a)
-        return a
-    }
 
-    private func evacuateAllHeavyBodiesInMemory() {
-        for i in feeds.indices {
-            for j in feeds[i].articles.indices {
-                evacuateHeavyBodies(in: &feeds[i].articles[j])
-            }
-        }
-    }
-
-    /// 纠正误标：`hasFullContent` 但内存与磁盘都无正文 → 清标志，允许重新抓取
-    private func recoverOrphanFullContentFlags() {
-        var changed = false
-        for i in feeds.indices {
-            for j in feeds[i].articles.indices {
-                let a = feeds[i].articles[j]
-                guard a.hasFullContent else { continue }
-                let mem = a.content.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !mem.isEmpty { continue }
-                if OfflineCache.hasArticleBody(link: a.link) { continue }
-                feeds[i].articles[j].hasFullContent = false
-                changed = true
-            }
-        }
-        if changed {
-            articleFlagsEpoch &+= 1
-            scheduleFeedsPersist()
-        }
-    }
 
     func markAsRead(_ article: Article) {
         for i in feeds.indices {
@@ -831,7 +782,7 @@ class AppStore: AIService.Runtime {
 
     func updateArticle(_ article: Article) {
         var article = article
-        evacuateHeavyBodies(in: &article)
+        article = cacheMaintenanceCoordinator.metadataOnly(article)
         // 优先索引定位
         let feedID = articleIDToFeedID[article.id] ?? article.feedID
         if let i = feeds.firstIndex(where: { $0.id == feedID }),
@@ -1988,215 +1939,8 @@ class AppStore: AIService.Runtime {
         await feedRefreshCoordinator.refreshFeedResult(feedID, manageLoading: manageLoading, persist: persist)
     }
 
-    private func setFeedRefreshError(_ feedID: UUID, reason: String, persist: Bool) {
-        guard let i = feeds.firstIndex(where: { $0.id == feedID }) else { return }
-        let clipped = reason.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clipped.isEmpty else { return }
-        if feeds[i].lastRefreshError == clipped { return }
-        feeds[i].lastRefreshError = clipped
-        // 批量 refreshAll 结束时统一落盘；单源刷新可即时持久化
-        if persist { saveToStorage() }
-    }
-
-    private func clearFeedRefreshError(_ feedID: UUID, persist: Bool) {
-        guard let i = feeds.firstIndex(where: { $0.id == feedID }) else { return }
-        guard feeds[i].lastRefreshError != nil else { return }
-        feeds[i].lastRefreshError = nil
-        if persist { saveToStorage() }
-    }
-
-    private static func friendlyNetworkError(_ error: Error) -> String {
-        // 优先使用带状态码/主机的明确错误
-        if let fetch = error as? FeedRefreshService.FetchError {
-            return fetch.errorDescription ?? "网络异常"
-        }
-        if let urlErr = error as? URLError {
-            switch urlErr.code {
-            case .notConnectedToInternet:
-                return "设备未连接网络，请检查 Wi‑Fi 或蜂窝数据"
-            case .timedOut:
-                return "连接超时（约 12 秒无响应），源站可能较慢或不可达"
-            case .cannotFindHost, .dnsLookupFailed:
-                return "无法解析主机名，请检查订阅地址是否正确"
-            case .cannotConnectToHost:
-                return "无法连接到服务器，源站可能宕机或拒绝连接"
-            case .networkConnectionLost:
-                return "网络连接中断，请稍后重试"
-            case .secureConnectionFailed:
-                return "安全连接失败（证书或 TLS 异常）"
-            case .serverCertificateUntrusted, .serverCertificateHasBadDate,
-                 .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot:
-                return "服务器证书不受信任，无法建立 HTTPS"
-            case .appTransportSecurityRequiresSecureConnection:
-                return "需要 HTTPS 连接（系统 ATS 限制了明文 HTTP）"
-            case .noPermissionsToReadFile:
-                return "源站开启了访问验证（如 Cloudflare），应用内无法读取 Feed"
-            case .cannotParseResponse:
-                return "无法解析为有效的 RSS/Atom 内容"
-            case .badServerResponse:
-                return "服务器响应异常"
-            case .badURL, .unsupportedURL:
-                return "订阅地址无效"
-            case .dataNotAllowed:
-                return "当前网络策略不允许数据访问（如关闭了蜂窝数据）"
-            case .internationalRoamingOff:
-                return "国际漫游已关闭，无法访问网络"
-            case .callIsActive:
-                return "通话中，网络暂时不可用"
-            case .cancelled:
-                return "请求已取消"
-            default:
-                break
-            }
-        }
-        let ns = error as NSError
-        let text = error.localizedDescription
-        if text.localizedCaseInsensitiveContains("App Transport Security")
-            || text.localizedCaseInsensitiveContains("secure connection") {
-            return "该源使用了不安全的 HTTP。请确认系统允许，或改用 HTTPS 地址。"
-        }
-        if ns.domain == NSURLErrorDomain {
-            switch ns.code {
-            case NSURLErrorNotConnectedToInternet: return "设备未连接网络，请检查 Wi‑Fi 或蜂窝数据"
-            case NSURLErrorTimedOut: return "连接超时（约 12 秒无响应），源站可能较慢或不可达"
-            case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed: return "无法解析主机名，请检查订阅地址是否正确"
-            case NSURLErrorCannotConnectToHost: return "无法连接到服务器，源站可能宕机或拒绝连接"
-            case NSURLErrorNetworkConnectionLost: return "网络连接中断，请稍后重试"
-            case NSURLErrorAppTransportSecurityRequiresSecureConnection: return "需要 HTTPS 连接（系统 ATS 限制了明文 HTTP）"
-            case NSURLErrorNoPermissionsToReadFile:
-                return "源站开启了访问验证（如 Cloudflare），应用内无法读取 Feed"
-            case NSURLErrorCannotParseResponse:
-                return "无法解析为有效的 RSS/Atom 内容"
-            default: break
-            }
-        }
-        // 仍不明确时给出简短原文，避免只显示「网络异常」
-        let clipped = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if clipped.isEmpty { return "网络请求失败，请稍后重试" }
-        if clipped.count > 80 { return String(clipped.prefix(80)) + "…" }
-        return clipped
-    }
-
-    private func applyParsedFeed(
-        data: Data,
-        preParsedArticles: [Article]? = nil,
-        feedID: UUID,
-        urlStr: String,
-        persist: Bool = true,
-        deferInterestScoring: Bool = false
-    ) {
-        // 刷新过程中禁用隐式动画，避免列表因未读数/排序变化而“自动展开/折叠”
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            applyParsedFeedUnanimated(
-                data: data,
-                preParsedArticles: preParsedArticles,
-                feedID: feedID,
-                urlStr: urlStr,
-                persist: persist,
-                deferInterestScoring: deferInterestScoring
-            )
-        }
-    }
-
-    private func applyParsedFeedUnanimated(
-        data: Data,
-        preParsedArticles: [Article]?,
-        feedID: UUID,
-        urlStr: String,
-        persist: Bool,
-        deferInterestScoring: Bool = false
-    ) {
-        // 并发刷新时 idx 可能过期，始终按 feedID 重定位
-        guard let idx = feeds.firstIndex(where: { $0.id == feedID }) else { return }
-        let parsed = preParsedArticles ?? FeedParser.parse(data: data, feedID: feedID, feedTitle: feeds[idx].title)
-        var existingByLink: [String: Int] = [:]
-        for (i, a) in feeds[idx].articles.enumerated() {
-            let key = Self.canonicalLink(a.link)
-            if !key.isEmpty { existingByLink[key] = i }
-        }
-        var newArticles: [Article] = []
-        for var article in parsed {
-            let key = Self.canonicalLink(article.link)
-            if key.isEmpty { continue }
-            if let ei = existingByLink[key] {
-                // 刷新时补全 commentsURL（HN 等）
-                if let c = article.commentsURL, !c.isEmpty,
-                   feeds[idx].articles[ei].commentsURL == nil {
-                    feeds[idx].articles[ei].commentsURL = c
-                }
-                continue
-            }
-            if readArticleLinks.contains(key) { article.isRead = true }
-            if favoriteArticleLinks.contains(key) { article.isFavorite = true }
-            // 仅标记有缓存，不把全文读入列表内存
-            if OfflineCache.hasArticleBody(link: article.link) {
-                article.hasFullContent = true
-                article.content = ""
-            } else if !article.content.isEmpty {
-                // RSS 自带长 content → 落盘后列表只留元数据
-                article = metadataOnly(article)
-            }
-            newArticles.append(article)
-        }
-        // 文章黑名单：新条目直接标已读
-        for i in newArticles.indices {
-            if matchesArticleBlacklist(newArticles[i]) {
-                newArticles[i].isRead = true
-                let key = Self.canonicalLink(newArticles[i].link)
-                if !key.isEmpty { readArticleLinks.insert(key) }
-            }
-        }
-        newArticles = newArticles.map { metadataOnly($0) }
-        let newUnread = newArticles.reduce(0) { $0 + ($1.isRead ? 0 : 1) }
-        feeds[idx].articles.insert(contentsOf: newArticles, at: 0)
-        feeds[idx].unreadCount += newUnread
-        for a in newArticles {
-            indexArticle(a.id, feedID: feeds[idx].id)
-        }
-        feeds[idx].lastFetched = Date()
-        // 仅解析/更新图标 URL，真正下载由 FeedIcon 负责（勿在此标记 faviconFetchDone）
-        if let resolved = FeedParser.resolveFaviconURL(from: data, feedURL: urlStr) {
-            var feed = feeds[idx]
-            let current = feed.faviconURL ?? ""
-            let isFallbackOnly = current.isEmpty
-                || current.contains("duckduckgo.com/ip3/")
-                || current.contains("google.com/s2/favicons")
-            let fromFeed = FeedParser.extractFeedImage(from: data) != nil
-            if isFallbackOnly || fromFeed {
-                if feed.faviconURL != resolved {
-                    feed.faviconURL = resolved
-                    // URL 变更时允许重新下载
-                    if feed.faviconFetchDone {
-                        feed.faviconFetchDone = false
-                    }
-                    feeds[idx] = feed
-                }
-            }
-        }
-        // 全量刷新时延后兴趣打分，避免每源一次全表扫描卡顿
-        if smartInterestFilterEnabled, !deferInterestScoring {
-            applyInterestScoring(toFeed: feedID)
-        }
-        if persist {
-            purgeOldReadArticles()
-            pruneFullContentCache()
-            saveToStorage()
-        }
-    }
-
     func cancelRefreshAll() {
-        refreshSessionID += 1
-        withAnimation(.easeInOut(duration: 0.3)) {
-            isRefreshingAll = false
-            isLoading = false
-            refreshProgressCurrent = 0
-            refreshProgressTotal = 0
-            refreshProgressTitle = ""
-        }
-        // 取消时仍落盘当前已拉到的数据
-        saveToStorage()
+        feedRefreshCoordinator.cancelRefreshAll()
     }
 
     func cancelListTranslation() {
@@ -2213,190 +1957,7 @@ class AppStore: AIService.Runtime {
     }
 
     func refreshAll() async {
-        let snapshot = feeds
-        guard !snapshot.isEmpty else { return }
-        // 新一轮刷新才递增 session；切换页面不取消（仅用户点「取消」或再次全量刷新会换 session）
-        refreshSessionID += 1
-        let session = refreshSessionID
-        // 切到后台时尽量跑完本轮（iOS 约数十秒，超时由系统回收）
-        var bgTaskID = UIBackgroundTaskIdentifier.invalid
-        bgTaskID = UIApplication.shared.beginBackgroundTask(withName: "Harbor.refreshAll") {
-            UIApplication.shared.endBackgroundTask(bgTaskID)
-            bgTaskID = .invalid
-        }
-        defer {
-            if bgTaskID != .invalid {
-                UIApplication.shared.endBackgroundTask(bgTaskID)
-                bgTaskID = .invalid
-            }
-        }
-        withAnimation(.easeInOut(duration: 0.28)) {
-            isRefreshingAll = true
-            isLoading = true
-            refreshProgressTotal = snapshot.count
-            refreshProgressCurrent = 0
-            refreshProgressTitle = "准备中…"
-        }
-        var failures: [String] = []
-        let limit = max(1, FeedRefreshService.HTTP.refreshConcurrency)
-        var completed = 0
-        var cancelled = false
-        var interestDirty: Set<UUID> = []
-        var lastProgressFlush = Date.distantPast
-        // 滑动窗口：完成一个立刻补一个，减少「整批被最慢源拖住」
-        await withTaskGroup(of: (UUID, String, Result<FeedRefreshService.ParsedFeedPayload, Error>).self) { group in
-            var nextIndex = 0
-            var inFlight = 0
-
-            func spawnAvailable() {
-                while !cancelled && inFlight < limit && nextIndex < snapshot.count {
-                    let feed = snapshot[nextIndex]
-                    nextIndex += 1
-                    inFlight += 1
-                    let title = feed.title.isEmpty ? "未命名源" : feed.title
-                    let id = feed.id
-                    let urlStr = feed.url
-                    group.addTask {
-                        guard let url = NetworkURLPolicy.validate(urlStr) else {
-                            let err = NSError(
-                                domain: "Harbor.FeedRefresh",
-                                code: 1,
-                                userInfo: [NSLocalizedDescriptionKey: "不允许的地址（仅支持公网 http/https）"]
-                            )
-                            return (id, title, .failure(err))
-                        }
-                        do {
-                            let payload = try await FeedRefreshService.fetchAndParse(
-                                url: url,
-                                feedID: id,
-                                feedTitle: title,
-                                cacheKeyURLString: urlStr
-                            )
-                            return (id, title, .success(payload))
-                        } catch {
-                            return (id, title, .failure(error))
-                        }
-                    }
-                }
-            }
-
-            spawnAvailable()
-            for await (id, title, outcome) in group {
-                inFlight = max(0, inFlight - 1)
-                if session != refreshSessionID {
-                    cancelled = true
-                    group.cancelAll()
-                    break
-                }
-                completed += 1
-                // 进度条节流：约 120ms 或最后一项才刷新文案，减少列表重绘
-                let now = Date()
-                if completed >= snapshot.count || now.timeIntervalSince(lastProgressFlush) >= 0.12 {
-                    refreshProgressCurrent = completed
-                    refreshProgressTitle = title
-                    lastProgressFlush = now
-                }
-                switch outcome {
-                case .success(let payload):
-                    if payload.notModified {
-                        if let i = feeds.firstIndex(where: { $0.id == id }) {
-                            feeds[i].lastFetched = Date()
-                        }
-                        clearFeedRefreshError(id, persist: false)
-                    } else {
-                        applyParsedFeed(
-                            data: payload.data,
-                            preParsedArticles: payload.articles,
-                            feedID: id,
-                            urlStr: feeds.first(where: { $0.id == id })?.url ?? "",
-                            persist: false,
-                            deferInterestScoring: true
-                        )
-                        interestDirty.insert(id)
-                        if payload.upgradedToHTTPS,
-                           let i = feeds.firstIndex(where: { $0.id == id }) {
-                            feeds[i].url = payload.resolvedURL.absoluteString
-                        }
-                        clearFeedRefreshError(id, persist: false)
-                    }
-                case .failure(let error):
-                    let urlStr = feeds.first(where: { $0.id == id })?.url ?? ""
-                    if let cached = OfflineCache.loadFeedXML(url: urlStr), !cached.isEmpty {
-                        let articles = await FeedRefreshService.parseOffline(
-                            data: cached,
-                            feedID: id,
-                            feedTitle: title
-                        )
-                        applyParsedFeed(
-                            data: cached,
-                            preParsedArticles: articles,
-                            feedID: id,
-                            urlStr: urlStr,
-                            persist: false,
-                            deferInterestScoring: true
-                        )
-                        interestDirty.insert(id)
-                        let detail = Self.friendlyNetworkError(error)
-                        let reason = "已用本地缓存（\(detail)）"
-                        setFeedRefreshError(id, reason: reason, persist: false)
-                        failures.append("「\(title)」：\(reason)")
-                    } else {
-                        let reason = Self.friendlyNetworkError(error)
-                        setFeedRefreshError(id, reason: reason, persist: false)
-                        failures.append("「\(title)」：\(reason)")
-                    }
-                }
-                // 每处理几个源让出主线程一帧，避免连点/滑动卡顿
-                if completed % 3 == 0 {
-                    await Task.yield()
-                }
-                if !cancelled {
-                    spawnAvailable()
-                }
-            }
-        }
-        // 统一兴趣打分（仅有更新的源）
-        if smartInterestFilterEnabled, session == refreshSessionID {
-            for (i, fid) in interestDirty.enumerated() {
-                applyInterestScoring(toFeed: fid)
-                if i % 4 == 3 { await Task.yield() }
-            }
-        }
-        // 全部源刷新完后统一落盘，避免每源写一次磁盘
-        purgeOldReadArticles()
-        pruneFullContentCache()
-        saveToStorage()
-        if session != refreshSessionID {
-            return
-        }
-        // 收尾：先走到 100%，再淡出，避免进度条突然消失
-        withAnimation(.easeInOut(duration: 0.28)) {
-            refreshProgressCurrent = cancelled ? completed : snapshot.count
-            refreshProgressTitle = cancelled ? "已取消" : "完成"
-        }
-        try? await Task.sleep(nanoseconds: 320_000_000)
-        if session != refreshSessionID { return }
-        withAnimation(.easeInOut(duration: 0.35)) {
-            isRefreshingAll = false
-            isLoading = false
-            refreshProgressCurrent = 0
-            refreshProgressTotal = 0
-            refreshProgressTitle = ""
-        }
-        if failures.isEmpty {
-            errorMessage = nil
-        } else if failures.count == 1 {
-            errorMessage = failures[0]
-        } else {
-            // 摘要：源名 + 原因（最多 3 条），其余只计数量
-            let preview = failures.prefix(3).joined(separator: "；")
-            let extra = failures.count > 3 ? "；…共 \(failures.count) 个源失败" : ""
-            errorMessage = preview + extra
-        }
-        // 刷新成功跑完后：Wi‑Fi 下静默预缓存全文与图片
-        if !cancelled {
-            scheduleWifiPrefetch(reason: "afterRefresh")
-        }
+        await feedRefreshCoordinator.refreshAll()
     }
 
     func containsBlacklistedTerm(_ text: String) -> Bool {
@@ -4190,35 +3751,24 @@ class AppStore: AIService.Runtime {
         articleContentCoordinator.cancelWifiPrefetch()
     }
 
-    func clearOfflineContentCache() { OfflineCache.clearContentCache() }
-    func cacheSizeDescription() -> String { OfflineCache.formattedSize(OfflineCache.contentCacheSize()) }
+    func clearOfflineContentCache() { cacheMaintenanceCoordinator.clearOfflineContentCache() }
+    func cacheSizeDescription() -> String { cacheMaintenanceCoordinator.cacheSizeDescription() }
 
-    var isClearingCache = false
-    var cacheClearProgress: Double = 0
-    var cacheClearStatus: String = ""
+    var isClearingCache: Bool {
+        get { cacheMaintenanceCoordinator.isClearingCache }
+        set { cacheMaintenanceCoordinator.isClearingCache = newValue }
+    }
+    var cacheClearProgress: Double {
+        get { cacheMaintenanceCoordinator.cacheClearProgress }
+        set { cacheMaintenanceCoordinator.cacheClearProgress = newValue }
+    }
+    var cacheClearStatus: String {
+        get { cacheMaintenanceCoordinator.cacheClearStatus }
+        set { cacheMaintenanceCoordinator.cacheClearStatus = newValue }
+    }
 
     func clearOfflineContentCacheAsync() async {
-        guard !isClearingCache else { return }
-        isClearingCache = true
-        cacheClearProgress = 0
-        cacheClearStatus = "准备清理…"
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            var finished = false
-            DispatchQueue.global(qos: .userInitiated).async {
-                OfflineCache.clearContentCache { value, status in
-                    DispatchQueue.main.async {
-                        self.cacheClearProgress = value
-                        self.cacheClearStatus = status
-                        if value >= 1, !finished {
-                            finished = true
-                            self.isClearingCache = false
-                            self.cacheClearStatus = "已清除"
-                            cont.resume()
-                        }
-                    }
-                }
-            }
-        }
+        await cacheMaintenanceCoordinator.clearOfflineContentCacheAsync()
     }
 
     func updateReadingProgress(articleID: UUID, progress: Double, persist: Bool = true) {
@@ -4502,7 +4052,7 @@ class AppStore: AIService.Runtime {
     /// - 已读 / 收藏：UserDefaults 链接集**即时**落盘（不依赖本防抖）
     /// - 正文：OfflineCache HTML 在 evacuate / saveFeeds 时落盘
     /// - feeds.json：合并后的元数据（标题/摘要/标志），杀进程最多丢防抖间隔内的非标志字段
-    private func scheduleFeedsPersist() {
+    func scheduleFeedsPersist() {
         // 加载失败时禁止写 feeds，防止覆盖原损坏文件
         guard !feedsLoadFailed else { return }
         pendingFeedsPersistTask?.cancel()
@@ -4510,7 +4060,7 @@ class AppStore: AIService.Runtime {
             try? await Task.sleep(nanoseconds: Self.feedsPersistDelayNs)
             guard !Task.isCancelled else { return }
             pendingFeedsPersistTask = nil
-            evacuateAllHeavyBodiesInMemory()
+            cacheMaintenanceCoordinator.evacuateAllHeavyBodiesInMemory()
             // 持久化串行化：确保旧快照不覆盖新数据
             PersistenceQueue.shared.sync {
                 FeedRepository.saveFeeds(feeds)
@@ -4528,7 +4078,7 @@ class AppStore: AIService.Runtime {
         guard !feedsLoadFailed else { return }
         pendingFeedsPersistTask?.cancel()
         pendingFeedsPersistTask = nil
-        evacuateAllHeavyBodiesInMemory()
+        cacheMaintenanceCoordinator.evacuateAllHeavyBodiesInMemory()
         // 持久化串行化
         PersistenceQueue.shared.sync {
             FeedRepository.saveFeeds(feeds)
@@ -4541,7 +4091,7 @@ class AppStore: AIService.Runtime {
         // 合并未刷盘的已读/收藏变更，避免被后续逻辑覆盖为旧快照
         pendingFeedsPersistTask?.cancel()
         pendingFeedsPersistTask = nil
-        evacuateAllHeavyBodiesInMemory()
+        cacheMaintenanceCoordinator.evacuateAllHeavyBodiesInMemory()
         // 加载失败时禁止写 feeds
         guard !feedsLoadFailed else { return }
         // 持久化串行化：保证 feeds 写入顺序
@@ -4579,8 +4129,8 @@ class AppStore: AIService.Runtime {
             chatConversations = loaded.sorted { $0.updatedAt > $1.updatedAt }
         }
         // 启动后剥离已落盘的大正文，降低常驻内存；并纠正无缓存的误标全文
-        evacuateAllHeavyBodiesInMemory()
-        recoverOrphanFullContentFlags()
+        cacheMaintenanceCoordinator.evacuateAllHeavyBodiesInMemory()
+        cacheMaintenanceCoordinator.recoverOrphanFullContentFlags()
     }
 
     // MARK: - iCloud 同步（已迁出至 ICloudSyncCoordinator，AppStore 保留转发接口）
@@ -4613,11 +4163,10 @@ class AppStore: AIService.Runtime {
     /// 加载失败处理（转发给协调器）
     func handleFeedsLoadFailure(_ error: Error) {
         iCloudSyncCoordinator.handleFeedsLoadFailure(error)
-        feedsLoadFailed = iCloudSyncCoordinator.feedsLoadFailed
     }
 
     /// 云端设置快照（不含密钥）
-    private func makePersistedSettingsForCloud() -> PersistedAppSettings {
+    func makePersistedSettingsForCloud() -> PersistedAppSettings {
         makePersistedSettings()
     }
 
@@ -4628,244 +4177,85 @@ class AppStore: AIService.Runtime {
 若用户使用中文，优先用中文回复。
 """
 
-    /// 已配置 API Key 的 Provider（对话页仅允许选用这些）
-    var chatCapableProviders: [AIProvider] {
-        aiProviders.filter { !loadAIKeys(for: $0.id).isEmpty }
-    }
+/// 已配置 API Key 的 Provider（对话页仅允许选用这些）
+var chatCapableProviders: [AIProvider] {
+    aiProviders.filter { !loadAIKeys(for: $0.id).isEmpty }
+}
 
-    @discardableResult
-    func createChatConversation(providerID: UUID? = nil, model: String? = nil) -> ChatConversation {
-        let pid = providerID
-            ?? defaultChatProviderID
-            ?? chatCapableProviders.first?.id
-            ?? aiProviders.first?.id
-        let provider = pid.flatMap { id in aiProviders.first(where: { $0.id == id }) }
-        let resolvedModel = model
-            ?? provider?.model
-            ?? provider?.availableModels.first
-        var conv = ChatConversation(
-            title: "新对话",
-            providerID: pid,
-            model: resolvedModel,
-            systemPrompt: Self.defaultChatSystemPrompt
-        )
-        chatConversations.insert(conv, at: 0)
-        activeChatID = conv.id
-        persistChat()
-        return conv
-    }
+@discardableResult
+func createChatConversation(providerID: UUID? = nil, model: String? = nil) -> ChatConversation {
+    aiChatCoordinator.createChatConversation(providerID: providerID, model: model)
+}
 
-    func deleteChatConversation(_ id: UUID) {
-        chatConversations.removeAll { $0.id == id }
-        if activeChatID == id {
-            activeChatID = chatConversations.first?.id
-        }
-        persistChat()
-    }
+func deleteChatConversation(_ id: UUID) {
+    aiChatCoordinator.deleteChatConversation(id)
+}
 
-    func deleteChatConversations(at offsets: IndexSet) {
-        let sorted = chatConversations
-        let ids = offsets.map { sorted[$0].id }
-        chatConversations.removeAll { ids.contains($0.id) }
-        if let active = activeChatID, ids.contains(active) {
-            activeChatID = chatConversations.first?.id
-        }
-        persistChat()
-    }
+func deleteChatConversations(at offsets: IndexSet) {
+    aiChatCoordinator.deleteChatConversations(at: offsets)
+}
 
-    func clearAllChatConversations() {
-        chatConversations = []
-        activeChatID = nil
-        persistChat()
-    }
+func clearAllChatConversations() {
+    aiChatCoordinator.clearAllChatConversations()
+}
 
-    func renameChatConversation(_ id: UUID, to title: String) {
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let idx = chatConversations.firstIndex(where: { $0.id == id }) else { return }
-        chatConversations[idx].title = trimmed
-        chatConversations[idx].updatedAt = Date()
-        persistChat()
-    }
+func renameChatConversation(_ id: UUID, to title: String) {
+    aiChatCoordinator.renameChatConversation(id, to: title)
+}
 
-    func setChatProvider(conversationID: UUID, providerID: UUID, model: String? = nil) {
-        guard chatCapableProviders.contains(where: { $0.id == providerID }) else { return }
-        guard let idx = chatConversations.firstIndex(where: { $0.id == conversationID }) else { return }
-        chatConversations[idx].providerID = providerID
-        if let model, !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            chatConversations[idx].model = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        } else if let p = aiProviders.first(where: { $0.id == providerID }) {
-            // 切换 Provider 时若未指定模型，落到该 Provider 默认模型
-            chatConversations[idx].model = p.model
-        }
-        chatConversations[idx].updatedAt = Date()
-        defaultChatProviderID = providerID
-        persistChat()
-        saveToStorage()
-    }
+func setChatProvider(conversationID: UUID, providerID: UUID, model: String? = nil) {
+    aiChatCoordinator.setChatProvider(conversationID: conversationID, providerID: providerID, model: model)
+}
 
-    func setChatModel(conversationID: UUID, model: String) {
-        let m = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !m.isEmpty,
-              let idx = chatConversations.firstIndex(where: { $0.id == conversationID }) else { return }
-        chatConversations[idx].model = m
-        chatConversations[idx].updatedAt = Date()
-        persistChat()
-    }
+func setChatModel(conversationID: UUID, model: String) {
+    aiChatCoordinator.setChatModel(conversationID: conversationID, model: model)
+}
 
-    func clearChatMessages(_ conversationID: UUID) {
-        guard let idx = chatConversations.firstIndex(where: { $0.id == conversationID }) else { return }
-        chatConversations[idx].messages = []
-        chatConversations[idx].updatedAt = Date()
-        persistChat()
-    }
+func clearChatMessages(_ conversationID: UUID) {
+    aiChatCoordinator.clearChatMessages(conversationID)
+}
 
-    /// 发送用户消息并请求回复；仅可使用已配置 Key 的 Provider
-    func sendChatMessage(conversationID: UUID, text: String) async throws {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        guard let idx = chatConversations.firstIndex(where: { $0.id == conversationID }) else {
-            throw TranslationError.apiError("对话不存在")
-        }
+/// 发送用户消息并请求回复；仅可使用已配置 Key 的 Provider
+func sendChatMessage(conversationID: UUID, text: String) async throws {
+    try await aiChatCoordinator.sendChatMessage(conversationID: conversationID, text: text)
+}
 
-        var conv = chatConversations[idx]
-        let userMsg = ChatMessage(role: .user, content: trimmed)
-        conv.messages.append(userMsg)
-        if conv.title == "新对话" {
-            conv.title = String(trimmed.prefix(24))
-        }
-        conv.updatedAt = Date()
-        chatConversations[idx] = conv
-        persistChat()
-
-        let providerID = conv.providerID
-            ?? defaultChatProviderID
-            ?? chatCapableProviders.first?.id
-        guard let providerID,
-              let provider = chatCapableProviders.first(where: { $0.id == providerID })
-                ?? aiProviders.first(where: { $0.id == providerID }),
-              !loadAIKeys(for: provider.id).isEmpty else {
-            var c = chatConversations[idx]
-            c.messages.append(ChatMessage(
-                role: .assistant,
-                content: "未配置可用的 AI Provider 或 API Key。请到设置 → AI 设置中添加。",
-                isError: true
-            ))
-            c.updatedAt = Date()
-            chatConversations[idx] = c
-            persistChat()
-            throw TranslationError.noProvider
-        }
-
-        // 若会话绑定的 Provider 已无 Key，自动切到第一个可用
-        var resolved: AIProvider = {
-            if chatCapableProviders.contains(where: { $0.id == provider.id }) { return provider }
-            return chatCapableProviders.first ?? provider
-        }()
-        // 会话级模型覆盖（多模型 Provider）
-        let sessionModel = (chatConversations.first(where: { $0.id == conversationID })?.model
-            ?? conv.model)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !sessionModel.isEmpty {
-            resolved = resolved.using(model: sessionModel)
-        }
-        if conv.providerID != resolved.id {
-            conv.providerID = resolved.id
-            if let i = chatConversations.firstIndex(where: { $0.id == conversationID }) {
-                chatConversations[i].providerID = resolved.id
-            }
-        }
-
-        var history: [(role: ChatRole, content: String)] = []
-        let system = conv.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !system.isEmpty {
-            history.append((.system, system))
-        }
-        // 限制上下文长度，避免超长请求
-        let recent = (chatConversations.first(where: { $0.id == conversationID })?.messages ?? conv.messages)
-            .filter { !$0.isError }
-            .suffix(40)
-        for m in recent {
-            history.append((m.role, m.content))
-        }
-
+func callAIChatWithProviderKeys(
+    provider: AIProvider,
+    messages: [(role: ChatRole, content: String)],
+    maxTokens: Int
+) async throws -> String {
+    let allKeys = loadAIKeys(for: provider.id)
+    guard !allKeys.isEmpty else { throw TranslationError.apiError("未配置 API Key") }
+    var book = aiKeyCooldown[provider.id] ?? KeyCooldownBook()
+    let keys = book.availableKeys(from: allKeys)
+    let start = (aiKeyRoundRobin[provider.id] ?? 0) % keys.count
+    var lastError: Error = TranslationError.apiError("全部 Key 失败")
+    for offset in 0..<keys.count {
+        let idx = (start + offset) % keys.count
+        let key = keys[idx]
         do {
-            let reply = try await callAIChatWithProviderKeys(
-                provider: resolved,
-                messages: history,
-                maxTokens: 2048
-            )
-            let assistant = ChatMessage(
-                role: .assistant,
-                content: reply,
-                providerID: resolved.id,
-                providerName: "\(resolved.name) · \(resolved.model)"
-            )
-            if let i = chatConversations.firstIndex(where: { $0.id == conversationID }) {
-                var c = chatConversations[i]
-                c.messages.append(assistant)
-                c.updatedAt = Date()
-                chatConversations[i] = c
-                chatConversations.sort { $0.updatedAt > $1.updatedAt }
-                persistChat()
-            }
-        } catch {
-            if let i = chatConversations.firstIndex(where: { $0.id == conversationID }) {
-                var c = chatConversations[i]
-                c.messages.append(ChatMessage(
-                    role: .assistant,
-                    content: error.localizedDescription,
-                    providerID: resolved.id,
-                    providerName: resolved.name,
-                    isError: true
-                ))
-                c.updatedAt = Date()
-                chatConversations[i] = c
-                persistChat()
-            }
-            throw error
-        }
-    }
-
-    private func callAIChatWithProviderKeys(
-        provider: AIProvider,
-        messages: [(role: ChatRole, content: String)],
-        maxTokens: Int
-    ) async throws -> String {
-        let allKeys = loadAIKeys(for: provider.id)
-        guard !allKeys.isEmpty else { throw TranslationError.apiError("未配置 API Key") }
-        var book = aiKeyCooldown[provider.id] ?? KeyCooldownBook()
-        let keys = book.availableKeys(from: allKeys)
-        let start = (aiKeyRoundRobin[provider.id] ?? 0) % keys.count
-        var lastError: Error = TranslationError.apiError("全部 Key 失败")
-        for offset in 0..<keys.count {
-            let idx = (start + offset) % keys.count
-            let key = keys[idx]
-            do {
-                let raw = try await callAIChat(messages: messages, provider: provider, apiKey: key, maxTokens: maxTokens)
-                let text = AIResponseSanitizer.stripThinking(raw)
-                if text.isEmpty || Self.looksLikeAIErrorResponse(text) {
-                    book.mark(key, kind: .other)
-                    aiKeyCooldown[provider.id] = book
-                    lastError = TranslationError.apiError(text.isEmpty ? "空响应" : text)
-                    continue
-                }
-                aiKeyRoundRobin[provider.id] = (allKeys.firstIndex(of: key) ?? idx) + 1
+            let raw = try await callAIChat(messages: messages, provider: provider, apiKey: key, maxTokens: maxTokens)
+            let text = AIResponseSanitizer.stripThinking(raw)
+            if text.isEmpty || Self.looksLikeAIErrorResponse(text) {
+                book.mark(key, kind: .other)
                 aiKeyCooldown[provider.id] = book
-                return text
-            } catch {
-                lastError = error
-                book.mark(key, kind: Self.keyFailureKind(error))
-                aiKeyCooldown[provider.id] = book
+                lastError = TranslationError.apiError(text.isEmpty ? "空响应" : text)
                 continue
             }
+            aiKeyRoundRobin[provider.id] = (allKeys.firstIndex(of: key) ?? idx) + 1
+            aiKeyCooldown[provider.id] = book
+            return text
+        } catch {
+            lastError = error
+            book.mark(key, kind: Self.keyFailureKind(error))
+            aiKeyCooldown[provider.id] = book
+            continue
         }
-        aiKeyCooldown[provider.id] = book
-        throw lastError
     }
-
-    private func persistChat() {
-        OfflineCache.saveChatConversations(chatConversations)
-    }
+    aiKeyCooldown[provider.id] = book
+    throw lastError
+}
 
     private func seedSampleData() {}
 }
