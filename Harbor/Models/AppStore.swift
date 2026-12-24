@@ -8,6 +8,8 @@ class AppStore: AIService.Runtime {
     // MARK: - 订阅数据域（与 SessionChrome 分观察）
     var feeds: [RSSFeed] = []
     var groups: [FeedGroup] = []
+    /// 本地删除的订阅墓碑，用于向云端传播删除
+    private(set) var localTombstones: [ICloudSyncService.Tombstone] = []
     /// 加载失败时禁止写 feeds；由 handleFeedsLoadFailure 置位
     private(set) var feedsLoadFailed = false
     var collapsedGroupIDs: Set<UUID> = []
@@ -4912,42 +4914,44 @@ class AppStore: AIService.Runtime {
         guard ICloudSyncService.isEnabled, !isApplyingICloud, !feedsLoadFailed else { return }
         let settingsData = try? JSONEncoder().encode(makePersistedSettingsForCloud())
         let favoriteLinks = feeds.flatMap { $0.articles }.filter(\.isFavorite).map(\.link)
-        ICloudSyncService.push(
+        ICloudSyncService.pushV2(
             feeds: feeds,
             groups: groups,
             settingsData: settingsData,
             readLinks: readArticleLinks,
-            favoriteLinks: favoriteLinks,
+            favoriteLinks: Set(favoriteLinks),
             collapsedGroupIDs: collapsedGroupIDs,
-            isUngroupedCollapsed: isUngroupedCollapsed
+            isUngroupedCollapsed: isUngroupedCollapsed,
+            tombstones: localTombstones
         )
         refreshICloudStatusText()
     }
 
     func pullICloudIfNeeded() {
         guard ICloudSyncService.isEnabled, !feedsLoadFailed else { return }
-        guard let snap = ICloudSyncService.pullIfNewer() else {
+        guard let snap = ICloudSyncService.pullIfNewerV2() else {
             refreshICloudStatusText()
             return
         }
-        applyICloudSnapshot(snap)
+        applyICloudSnapshotV2(snap)
     }
 
     /// 设置页「立即同步」：强制拉再推
     func syncICloudNow() {
         guard ICloudSyncService.isEnabled else { return }
-        if let snap = ICloudSyncService.forcePull(),
+        if let snap = ICloudSyncService.forcePullV2(),
            let local = ICloudSyncService.lastLocalPushAt,
            snap.updatedAt > local {
-            applyICloudSnapshot(snap)
-        } else if let snap = ICloudSyncService.forcePull(), ICloudSyncService.lastLocalPushAt == nil {
-            applyICloudSnapshot(snap)
+            applyICloudSnapshotV2(snap)
+        } else if let snap = ICloudSyncService.forcePullV2(), ICloudSyncService.lastLocalPushAt == nil {
+            applyICloudSnapshotV2(snap)
         }
         pushToICloudNow()
         refreshICloudStatusText()
     }
 
-    private func applyICloudSnapshot(_ snap: ICloudSyncService.Snapshot) {
+    /// 应用云端快照 v2：纯函数合并，本机独有订阅不丢失，删除通过墓碑传播
+    private func applyICloudSnapshotV2(_ snap: ICloudSyncService.SnapshotV2) {
         isApplyingICloud = true
         defer {
             isApplyingICloud = false
@@ -4955,56 +4959,54 @@ class AppStore: AIService.Runtime {
             refreshICloudStatusText()
         }
 
-        // 分组
-        groups = snap.groups
+        // 构建本地快照（当前内存状态）
+        let localSnap = ICloudSyncService.SnapshotV2(
+            updatedAt: Date(),
+            deviceID: ICloudSyncService.deviceID,
+            feeds: feeds.map { ICloudSyncService.FeedRecordV2(from: $0, updatedAt: Date()) },
+            groups: groups,
+            settingsData: nil,
+            readLinks: Array(readArticleLinks),
+            favoriteLinks: Set(favoriteArticleLinks),
+            collapsedGroupIDs: collapsedGroupIDs,
+            isUngroupedCollapsed: isUngroupedCollapsed,
+            tombstones: localTombstones
+        )
 
-        // 源：按 URL 合并，保留本机文章与全文缓存关联
-        let localByURL = Dictionary(feeds.map { (Self.canonicalLink($0.url), $0) }, uniquingKeysWith: { a, _ in a })
-        var merged: [RSSFeed] = []
-        var seen = Set<String>()
-        for rec in snap.feeds {
-            let key = Self.canonicalLink(rec.url)
-            if seen.contains(key) { continue }
-            seen.insert(key)
-            if var existing = localByURL[key] {
+        // 纯函数合并
+        let merged = ICloudSyncService.mergeSnapshots(local: localSnap, remote: snap, deviceID: ICloudSyncService.deviceID)
+
+        // 应用合并结果
+        groups = merged.groups
+        collapsedGroupIDs = Set(merged.collapsedGroupIDs)
+        isUngroupedCollapsed = merged.isUngroupedCollapsed
+
+        // feeds：按合并结果重建，保留本机文章内容（非 deleted 的条目）
+        var newFeeds: [RSSFeed] = []
+        for rec in merged.feeds where !rec.deleted {
+            let key = AppStore.canonicalLink(rec.url)
+            if var existing = feeds.first(where: { AppStore.canonicalLink($0.url) == key }) {
                 rec.applyMetadata(to: &existing)
-                // 若云端 id 不同，保持本机 id 以免破坏本地引用
-                merged.append(existing)
+                newFeeds.append(existing)
             } else {
-                merged.append(rec.makeFeed())
+                newFeeds.append(rec.makeFeed())
             }
         }
-        feeds = merged
+        feeds = newFeeds
 
-        collapsedGroupIDs = Set(snap.collapsedGroupIDs)
-        isUngroupedCollapsed = snap.isUngroupedCollapsed
-        FeedRepository.saveCollapsedState(groupIDs: collapsedGroupIDs, isUngroupedCollapsed: isUngroupedCollapsed)
+        // 应用 tombstones：删除本地对应条目
+        let tombstoneIDs = Set(merged.tombstones.filter { $0.kind == "feed" }.map { $0.id })
+        feeds.removeAll { tombstoneIDs.contains($0.id) }
 
-        // 已读
-        readArticleLinks.formUnion(snap.readLinks)
-        for i in feeds.indices {
-            for j in feeds[i].articles.indices {
-                let link = Self.canonicalLink(feeds[i].articles[j].link)
-                if readArticleLinks.contains(link) {
-                    feeds[i].articles[j].isRead = true
-                }
-            }
-        }
+        // 已读/收藏：并集
+        readArticleLinks.formUnion(merged.readLinks)
+        favoriteArticleLinks.formUnion(Set(merged.favoriteLinks))
 
-        // 收藏链接
-        let favSet = Set(snap.favoriteLinks.map { Self.canonicalLink($0) })
-        if !favSet.isEmpty {
-            for i in feeds.indices {
-                for j in feeds[i].articles.indices {
-                    if favSet.contains(Self.canonicalLink(feeds[i].articles[j].link)) {
-                        feeds[i].articles[j].isFavorite = true
-                    }
-                }
-            }
-        }
+        // 更新墓碑
+        localTombstones = merged.tombstones
 
-        // 设置（密钥走 iCloud 钥匙串，不进快照）
-        if let data = snap.settingsData,
+        // 设置：云端胜出
+        if let data = merged.settingsData,
            let decoded = try? JSONDecoder().decode(PersistedAppSettings.self, from: data) {
             applyPersistedSettings(decoded)
         }
@@ -5012,6 +5014,7 @@ class AppStore: AIService.Runtime {
         FeedRepository.saveFeeds(feeds)
         FeedRepository.saveGroups(groups)
         persistReadLinks()
+        persistFavoriteLinks()
         SettingsRepository.save(makePersistedSettings())
     }
 
