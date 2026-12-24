@@ -379,8 +379,8 @@ class AppStore: AIService.Runtime {
 
     /// 翻译引擎链与限流（与 UI 状态分离）
     let translationCoordinator = TranslationCoordinator()
-    /// 刷新会话号：递增即取消进行中的 refreshAll
-    private var refreshSessionID = 0
+    /// 订阅刷新协调器（从 AppStore 迁出的独立职责）
+    private(set) var feedRefreshCoordinator: FeedRefreshCoordinator!
     /// 已读/收藏等引起的 feeds 全量落盘防抖任务
     private var pendingFeedsPersistTask: Task<Void, Never>?
     private static let feedsPersistDelayNs: UInt64 = 1_200_000_000
@@ -516,10 +516,12 @@ class AppStore: AIService.Runtime {
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
             iCloudSyncCoordinator = ICloudSyncCoordinator(store: self)
             articleContentCoordinator = ArticleContentCoordinator(store: self)
+            feedRefreshCoordinator = FeedRefreshCoordinator(store: self)
             return
         }
         iCloudSyncCoordinator = ICloudSyncCoordinator(store: self)
         articleContentCoordinator = ArticleContentCoordinator(store: self)
+        feedRefreshCoordinator = FeedRefreshCoordinator(store: self)
         iCloudSyncCoordinator.start()
         _ = applyArticleBlacklist()
         if feeds.isEmpty { seedSampleData() }
@@ -1972,107 +1974,14 @@ class AppStore: AIService.Runtime {
     }
 
     func refreshFeed(_ feedID: UUID) async {
-        _ = await refreshFeedResult(feedID)
+        await feedRefreshCoordinator.refreshFeed(feedID)
     }
 
     /// 刷新单个源；返回失败说明（已含源名），成功返回 nil
+    /// 已迁出至 FeedRefreshCoordinator，AppStore 保留转发接口
     @discardableResult
     func refreshFeedResult(_ feedID: UUID, manageLoading: Bool = true, persist: Bool = true) async -> String? {
-        guard let idx = feeds.firstIndex(where: { $0.id == feedID }) else { return nil }
-        let feedTitle = feeds[idx].title.isEmpty ? "未命名源" : feeds[idx].title
-        let urlStr = feeds[idx].url
-        guard var url = NetworkURLPolicy.validate(urlStr) else {
-            let reason = "不允许的地址（仅支持公网 http/https）"
-            setFeedRefreshError(feedID, reason: reason, persist: persist)
-            let msg = "「\(feedTitle)」：\(reason)"
-            if manageLoading { errorMessage = msg }
-            return msg
-        }
-        if manageLoading {
-            withAnimation(.easeInOut(duration: 0.28)) {
-                isLoading = true
-                if !isRefreshingAll {
-                    refreshProgressTotal = 1
-                    refreshProgressCurrent = 1
-                    refreshProgressTitle = feedTitle
-                }
-            }
-        }
-        defer {
-            if manageLoading, !isRefreshingAll {
-                Task { @MainActor in
-                    withAnimation(.easeInOut(duration: 0.25)) {
-                        refreshProgressTitle = "完成"
-                    }
-                    try? await Task.sleep(nanoseconds: 280_000_000)
-                    withAnimation(.easeInOut(duration: 0.35)) {
-                        isLoading = false
-                        refreshProgressCurrent = 0
-                        refreshProgressTotal = 0
-                        refreshProgressTitle = ""
-                    }
-                }
-            }
-        }
-        do {
-            // 网络 + 解析在 FeedRefreshService.nonisolated 完成；此处仅 MainActor 合并
-            let payload = try await FeedRefreshService.fetchAndParse(
-                url: url,
-                feedID: feedID,
-                feedTitle: feedTitle,
-                cacheKeyURLString: urlStr
-            )
-            if payload.notModified {
-                // 304：源站无更新，跳过 merge，仅刷新时间戳
-                if let i = feeds.firstIndex(where: { $0.id == feedID }) {
-                    feeds[i].lastFetched = Date()
-                }
-                clearFeedRefreshError(feedID, persist: persist)
-                if persist { scheduleFeedsPersist() }
-            } else {
-                applyParsedFeed(
-                    data: payload.data,
-                    preParsedArticles: payload.articles,
-                    feedID: feedID,
-                    urlStr: urlStr,
-                    persist: persist
-                )
-                if payload.upgradedToHTTPS,
-                   let i = feeds.firstIndex(where: { $0.id == feedID }) {
-                    feeds[i].url = payload.resolvedURL.absoluteString
-                    if persist { saveToStorage() }
-                }
-                clearFeedRefreshError(feedID, persist: persist)
-            }
-            return nil
-        } catch {
-            if let cached = OfflineCache.loadFeedXML(url: urlStr) {
-                let articles = await FeedRefreshService.parseOffline(
-                    data: cached,
-                    feedID: feedID,
-                    feedTitle: feedTitle
-                )
-                applyParsedFeed(
-                    data: cached,
-                    preParsedArticles: articles,
-                    feedID: feedID,
-                    urlStr: urlStr,
-                    persist: persist
-                )
-                let detail = Self.friendlyNetworkError(error)
-                let reason = "已用本地缓存（\(detail)）"
-                setFeedRefreshError(feedID, reason: reason, persist: persist)
-                let msg = "「\(feedTitle)」：\(reason)"
-                if manageLoading { errorMessage = msg }
-                return msg
-            } else {
-                let reason = Self.friendlyNetworkError(error)
-                setFeedRefreshError(feedID, reason: reason, persist: persist)
-                let msg = "「\(feedTitle)」：\(reason)"
-                if manageLoading { errorMessage = msg }
-                return msg
-            }
-        }
+        await feedRefreshCoordinator.refreshFeedResult(feedID, manageLoading: manageLoading, persist: persist)
     }
 
     private func setFeedRefreshError(_ feedID: UUID, reason: String, persist: Bool) {
