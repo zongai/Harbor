@@ -1,6 +1,7 @@
 import XCTest
 @testable import Harbor
 
+@MainActor
 final class CanonicalLinkTests: XCTestCase {
     func testLowercasesSchemeAndHost() {
         XCTAssertEqual(
