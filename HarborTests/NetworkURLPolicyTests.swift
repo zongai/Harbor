@@ -80,6 +80,14 @@ final class NetworkURLPolicyTests: XCTestCase {
         XCTAssertTrue(NetworkURLPolicy.isAllowed(URL(string: "https://[2001:db8::1]/")!))
     }
 
+    func testIPv6MulticastRejected() {
+        XCTAssertFalse(NetworkURLPolicy.isAllowed(URL(string: "http://[ff02::1]/")!))
+    }
+
+    func testIPv6UnspecifiedRejected() {
+        XCTAssertFalse(NetworkURLPolicy.isAllowed(URL(string: "http://[::]/")!))
+    }
+
     // MARK: - 整数形式 IPv4（如 0x7f000001、3232235777）
 
     func testIntegerIPv4Rejected() {
