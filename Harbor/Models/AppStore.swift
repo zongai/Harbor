@@ -506,6 +506,11 @@ class AppStore: AIService.Runtime {
 
     init() {
         loadFromStorage()
+        // 测试环境下跳过有副作用的启动任务（iCloud 观察、seed 数据写入等）
+        // 通过 XCTestConfigurationFilePath 环境变量识别（任务 01 允许的唯一业务代码改动）
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
+            return
+        }
         startICloudSync()
         _ = applyArticleBlacklist()
         if feeds.isEmpty { seedSampleData() }
