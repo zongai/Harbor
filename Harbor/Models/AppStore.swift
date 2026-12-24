@@ -8,10 +8,11 @@ class AppStore: AIService.Runtime {
     // MARK: - 订阅数据域（与 SessionChrome 分观察）
     var feeds: [RSSFeed] = []
     var groups: [FeedGroup] = []
-    /// 本地删除的订阅墓碑，用于向云端传播删除
-    private(set) var localTombstones: [ICloudSyncService.Tombstone] = []
-    /// 加载失败时禁止写 feeds；由 handleFeedsLoadFailure 置位
-    private(set) var feedsLoadFailed = false
+    /// 加载失败时禁止写 feeds；由 iCloudSyncCoordinator 置位
+    private(set) var feedsLoadFailed: Bool {
+        get { iCloudSyncCoordinator.feedsLoadFailed }
+        set { iCloudSyncCoordinator.feedsLoadFailed = newValue }
+    }
     var collapsedGroupIDs: Set<UUID> = []
     var isUngroupedCollapsed: Bool = false
     var selectedFeedID: UUID?
@@ -24,9 +25,6 @@ class AppStore: AIService.Runtime {
 
     /// article.id → feed.id（变更时维护，避免按 id 全库扫描）
     private var articleIDToFeedID: [UUID: UUID] = [:]
-
-    /// 全文抓取 in-flight：canonical link → Task（AppStore 层，含前缀 URL 差异）
-    private var fullContentInflight: [String: Task<Article, Error>] = [:]
 
     /// 会话 UI 进度域（独立 @Observable）
     let chrome = SessionChromeState()
@@ -395,8 +393,6 @@ class AppStore: AIService.Runtime {
     /// Wi‑Fi 预缓存进行中
     var isWifiPrefetching = false
     var wifiPrefetchProgressText: String = ""
-    private var wifiPrefetchTask: Task<Void, Never>?
-    private var wifiPrefetchSession = 0
 
     var isRefreshingAll: Bool {
         get { chrome.isRefreshingAll }
@@ -498,24 +494,33 @@ class AppStore: AIService.Runtime {
         set {
             ICloudSyncService.isEnabled = newValue
             if newValue {
-                scheduleICloudPush()
-                pullICloudIfNeeded()
+                iCloudSyncCoordinator.schedulePush()
+                iCloudSyncCoordinator.pullIfNeeded()
             }
         }
     }
-    var iCloudLastSyncText: String = ""
-    private var iCloudObserver: NSObjectProtocol?
-    private var iCloudPushTask: Task<Void, Never>?
-    private var isApplyingICloud = false
+    var iCloudLastSyncText: String {
+        get { iCloudSyncCoordinator.iCloudLastSyncText }
+        set { iCloudSyncCoordinator.iCloudLastSyncText = newValue }
+    }
+
+    /// iCloud 同步协调器（从 AppStore 迁出的独立职责）
+    private(set) var iCloudSyncCoordinator: ICloudSyncCoordinator!
+    /// 全文抓取协调器（从 AppStore 迁出的独立职责）
+    private(set) var articleContentCoordinator: ArticleContentCoordinator!
 
     init() {
         loadFromStorage()
         // 测试环境下跳过有副作用的启动任务（iCloud 观察、seed 数据写入等）
         // 通过 XCTestConfigurationFilePath 环境变量识别（任务 01 允许的唯一业务代码改动）
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
+            iCloudSyncCoordinator = ICloudSyncCoordinator(store: self)
+            articleContentCoordinator = ArticleContentCoordinator(store: self)
             return
         }
-        startICloudSync()
+        iCloudSyncCoordinator = ICloudSyncCoordinator(store: self)
+        articleContentCoordinator = ArticleContentCoordinator(store: self)
+        iCloudSyncCoordinator.start()
         _ = applyArticleBlacklist()
         if feeds.isEmpty { seedSampleData() }
         if UserDefaults.standard.string(forKey: "defaultTranslationEngine") == "Gemini" {
@@ -4257,216 +4262,19 @@ class AppStore: AIService.Runtime {
     }
 
     /// - Parameter force: 为 true 时忽略本地正文缓存，重新从网络抓取（用户再次点「获取全文」）
+    /// 已迁出至 ArticleContentCoordinator，AppStore 保留转发接口
     func fetchFullContent(for article: Article, force: Bool = false) async throws -> Article {
-        guard isFullContentEnabled(for: article) else {
-            throw TranslationError.apiError("该订阅源已关闭全文获取")
-        }
-        let linkKey = Self.canonicalLink(article.link)
-
-        // 非强制：优先复用 offline cache / 内存正文
-        if !force {
-            if let cached = OfflineCache.loadArticleBody(link: article.link), !cached.isEmpty,
-               HTMLUtils.stripTags(cached).count >= 400 {
-                var updated = article
-                updated.content = cached
-                updated.hasFullContent = true
-                if let i = feeds.firstIndex(where: { $0.id == article.feedID }),
-                   let j = feeds[i].articles.firstIndex(where: { $0.id == article.id }),
-                   !feeds[i].articles[j].hasFullContent {
-                    feeds[i].articles[j].hasFullContent = true
-                    feeds[i].articles[j].content = ""
-                    articleFlags.bump(article.id)
-                    scheduleFeedsPersist()
-                }
-                return updated
-            }
-            if article.hasFullContent, !article.content.isEmpty,
-               HTMLUtils.stripTags(article.content).count >= 400 {
-                OfflineCache.persistArticleBody(link: article.link, html: article.content)
-                if let i = feeds.firstIndex(where: { $0.id == article.feedID }),
-                   let j = feeds[i].articles.firstIndex(where: { $0.id == article.id }) {
-                    feeds[i].articles[j].content = ""
-                    feeds[i].articles[j].hasFullContent = true
-                }
-                return article
-            }
-        }
-
-        // in-flight 去重：强制刷新使用独立 key，避免吃到未 force 的进行中任务
-        let inflightKey = force ? linkKey + "#force" : linkKey
-        if let existing = fullContentInflight[inflightKey] {
-            return try await existing.value
-        }
-        let task = Task<Article, Error> { @MainActor in
-            let candidates = self.fullContentFetchCandidates(for: article)
-            var lastError: Error?
-            var result: ArticleContentFetcher.Result?
-            for (idx, candidate) in candidates.enumerated() {
-                do {
-                    let fetchURL: String
-                    switch candidate {
-                    case .direct(let u):
-                        fetchURL = u
-                    case .unlockAPI(let endpoint, let articleURL):
-                        fetchURL = try await ArticleContentFetcher.resolveUnlockAPI(
-                            endpoint: endpoint,
-                            articleURL: articleURL
-                        )
-                    }
-                    let r = try await ArticleContentFetcher.fetchFullContent(
-                        from: fetchURL,
-                        forceReload: force || idx > 0,
-                        allowGooglebotFallback: self.googlebotFullContentFallbackEnabled
-                    )
-                    let plain = HTMLUtils.stripTags(r.contentHTML).count
-                    let hasImg = r.contentHTML.lowercased().contains("<img")
-                    // 过短视为失败，尝试下一前缀
-                    if plain < 80 && !hasImg {
-                        lastError = ArticleContentFetcher.FetchError.tooShort
-                        continue
-                    }
-                    result = r
-                    break
-                } catch {
-                    lastError = error
-                    continue
-                }
-            }
-            guard let result else {
-                throw lastError ?? ArticleContentFetcher.FetchError.emptyContent
-            }
-            OfflineCache.persistArticleBody(link: article.link, html: result.contentHTML)
-            if let i = self.feeds.firstIndex(where: { $0.id == article.feedID }),
-               let j = self.feeds[i].articles.firstIndex(where: { $0.id == article.id }) {
-                self.feeds[i].articles[j].hasFullContent = true
-                self.feeds[i].articles[j].content = ""
-                self.articleFlags.bump(article.id)
-            }
-            self.scheduleFeedsPersist()
-            var forReader = article
-            forReader.content = result.contentHTML
-            forReader.hasFullContent = true
-            return forReader
-        }
-        fullContentInflight[inflightKey] = task
-        defer { fullContentInflight[inflightKey] = nil }
-        return try await task.value
+        try await articleContentCoordinator.fetchFullContent(for: article, force: force)
     }
 
-
-    // MARK: - Wi‑Fi 全文 / 图片预缓存
-
     /// 刷新结束后或手动触发：仅在 Wi‑Fi 且设置开启时后台预缓存
+    /// 已迁出至 ArticleContentCoordinator，AppStore 保留转发接口
     func scheduleWifiPrefetch(reason: String = "auto") {
-        guard wifiPrefetchFullContent else { return }
-        guard NetworkReachability.shared.isPrefetchAllowed else { return }
-        // 内容缓存过大则先不预抓（约 500MB）
-        if OfflineCache.contentCacheSize() > 500 * 1024 * 1024 { return }
-        wifiPrefetchTask?.cancel()
-        wifiPrefetchSession &+= 1
-        let session = wifiPrefetchSession
-        wifiPrefetchTask = Task { @MainActor in
-            await runWifiPrefetch(session: session)
-        }
+        articleContentCoordinator.scheduleWifiPrefetch(reason: reason)
     }
 
     func cancelWifiPrefetch() {
-        wifiPrefetchSession &+= 1
-        wifiPrefetchTask?.cancel()
-        wifiPrefetchTask = nil
-        isWifiPrefetching = false
-        wifiPrefetchProgressText = ""
-    }
-
-    private func runWifiPrefetch(session: Int) async {
-        guard session == wifiPrefetchSession else { return }
-        guard wifiPrefetchFullContent, NetworkReachability.shared.isPrefetchAllowed else { return }
-
-        let candidates = wifiPrefetchCandidates()
-        guard !candidates.isEmpty else { return }
-
-        isWifiPrefetching = true
-        wifiPrefetchProgressText = "预缓存 0/\(candidates.count)"
-        defer {
-            if session == wifiPrefetchSession {
-                isWifiPrefetching = false
-                wifiPrefetchProgressText = ""
-            }
-        }
-
-        let total = candidates.count
-        // 串行预抓：避免 TaskGroup 与 MainActor 状态共享问题；单篇内图片仍并发
-        for (i, article) in candidates.enumerated() {
-            guard session == wifiPrefetchSession else { break }
-            guard NetworkReachability.shared.isPrefetchAllowed else { break }
-            await prefetchOneArticle(article)
-            wifiPrefetchProgressText = "预缓存 \(i + 1)/\(total)"
-        }
-    }
-
-    private func wifiPrefetchCandidates() -> [Article] {
-        let maxN = min(100, max(5, wifiPrefetchMaxArticles))
-        var list: [Article] = []
-        for feed in feeds {
-            guard feed.fetchFullContentEnabled else { continue }
-            let sorted = feed.articles.sorted {
-                ($0.publishedDate ?? .distantPast) > ($1.publishedDate ?? .distantPast)
-            }
-            var perFeed = 0
-            for a in sorted {
-                if perFeed >= 5 { break }
-                if wifiPrefetchUnreadOnly {
-                    let key = Self.canonicalLink(a.link)
-                    if !key.isEmpty, readArticleLinks.contains(key) { continue }
-                    if a.isRead { continue }
-                }
-                if a.hasFullContent || OfflineCache.hasArticleBody(link: a.link) { continue }
-                list.append(a)
-                perFeed += 1
-            }
-        }
-        list.sort { ($0.publishedDate ?? .distantPast) > ($1.publishedDate ?? .distantPast) }
-        if list.count > maxN {
-            return Array(list.prefix(maxN))
-        }
-        return list
-    }
-
-    private func prefetchOneArticle(_ article: Article) async {
-        // 全文
-        do {
-            let full = try await fetchFullContent(for: article, force: false)
-            await prefetchImages(fromHTML: full.content, baseLink: article.link)
-        } catch {
-            // 静默失败，不打扰用户
-        }
-    }
-
-    private func prefetchImages(fromHTML html: String, baseLink: String) async {
-        let urls = OfflineCache.imageURLs(in: html, baseLink: baseLink)
-        guard !urls.isEmpty else { return }
-        let limit = min(12, urls.count)
-        let slice = Array(urls.prefix(limit))
-        await withTaskGroup(of: Void.self) { group in
-            var next = 0
-            var inFlight = 0
-            let maxImg = 2
-            func spawn() {
-                while inFlight < maxImg && next < slice.count {
-                    let u = slice[next]
-                    next += 1
-                    inFlight += 1
-                    group.addTask {
-                        await OfflineCache.downloadAndStoreImage(url: u)
-                    }
-                }
-            }
-            spawn()
-            for await _ in group {
-                inFlight = max(0, inFlight - 1)
-                spawn()
-            }
-        }
+        articleContentCoordinator.cancelWifiPrefetch()
     }
 
     func clearOfflineContentCache() { OfflineCache.clearContentCache() }
@@ -4862,182 +4670,37 @@ class AppStore: AIService.Runtime {
         recoverOrphanFullContentFlags()
     }
 
-    /// 加载失败处理：将原文件复制为带时间戳的备份；置位 feedsLoadFailed 禁止本次会话写 feeds 与 iCloud 推送；向用户显示提示
-    private func handleFeedsLoadFailure(_ error: Error) {
-        feedsLoadFailed = true
-        // 备份原损坏文件为带时间戳的副本
-        let fm = FileManager.default
-        let damaged = OfflineCache.feedsFileURL
-        let ts = Int(Date().timeIntervalSince1970)
-        let backup = damaged.deletingLastPathComponent()
-            .appendingPathComponent("feeds_failed_\(ts).json", isDirectory: false)
-        if fm.fileExists(atPath: damaged.path) {
-            try? fm.copyItem(at: damaged, to: backup)
-        }
-        iCloudLastSyncText = "订阅加载失败，已备份原文件：\(error.localizedDescription)"
+    // MARK: - iCloud 同步（已迁出至 ICloudSyncCoordinator，AppStore 保留转发接口）
+
+    /// 启动 iCloud 同步（由 iCloudSyncCoordinator 在 init 中调用）
+    func startICloudSync() {
+        iCloudSyncCoordinator.start()
     }
 
-    // MARK: - iCloud 同步
-
-    private func startICloudSync() {
-        iCloudObserver = ICloudSyncService.startObserving { [weak self] in
-            self?.pullICloudIfNeeded()
-        }
-        // 启动时先 synchronize，再尝试拉云端
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 400_000_000)
-            pullICloudIfNeeded()
-            // 本机有数据且云端空/更旧时推上去
-            scheduleICloudPush()
-            refreshICloudStatusText()
-        }
+    /// 触发 iCloud 推送（转发给协调器）
+    func scheduleICloudPush(kind: ICloudSyncCoordinator.PushKind = .catalog) {
+        iCloudSyncCoordinator.schedulePush(kind: kind)
     }
 
-    /// iCloud 推送动机：设置变更应更快；已读/收藏可更长防抖，减少无意义全量推
-    enum ICloudPushKind {
-        case settings
-        case catalog
-        case readState
-
-        var delayNs: UInt64 {
-            switch self {
-            case .settings: return 500_000_000
-            case .catalog: return 800_000_000
-            case .readState: return 3_000_000_000
-            }
-        }
-    }
-
-    func scheduleICloudPush(kind: ICloudPushKind = .catalog) {
-        guard ICloudSyncService.isEnabled, !isApplyingICloud, !feedsLoadFailed else { return }
-        iCloudPushTask?.cancel()
-        let delay = kind.delayNs
-        iCloudPushTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: delay)
-            guard !Task.isCancelled else { return }
-            pushToICloudNow()
-        }
-    }
-
+    /// 立即推送 iCloud（转发给协调器）
     func pushToICloudNow() {
-        guard ICloudSyncService.isEnabled, !isApplyingICloud, !feedsLoadFailed else { return }
-        let settingsData = try? JSONEncoder().encode(makePersistedSettingsForCloud())
-        let favoriteLinks = feeds.flatMap { $0.articles }.filter(\.isFavorite).map(\.link)
-        ICloudSyncService.pushV2(
-            feeds: feeds,
-            groups: groups,
-            settingsData: settingsData,
-            readLinks: readArticleLinks,
-            favoriteLinks: Set(favoriteLinks),
-            collapsedGroupIDs: collapsedGroupIDs,
-            isUngroupedCollapsed: isUngroupedCollapsed,
-            tombstones: localTombstones
-        )
-        refreshICloudStatusText()
+        iCloudSyncCoordinator.pushNow()
     }
 
+    /// 拉取云端快照（转发给协调器）
     func pullICloudIfNeeded() {
-        guard ICloudSyncService.isEnabled, !feedsLoadFailed else { return }
-        guard let snap = ICloudSyncService.pullIfNewerV2() else {
-            refreshICloudStatusText()
-            return
-        }
-        applyICloudSnapshotV2(snap)
+        iCloudSyncCoordinator.pullIfNeeded()
     }
 
-    /// 设置页「立即同步」：强制拉再推
+    /// 设置页「立即同步」：强制拉再推（转发给协调器）
     func syncICloudNow() {
-        guard ICloudSyncService.isEnabled else { return }
-        if let snap = ICloudSyncService.forcePullV2(),
-           let local = ICloudSyncService.lastLocalPushAt,
-           snap.updatedAt > local {
-            applyICloudSnapshotV2(snap)
-        } else if let snap = ICloudSyncService.forcePullV2(), ICloudSyncService.lastLocalPushAt == nil {
-            applyICloudSnapshotV2(snap)
-        }
-        pushToICloudNow()
-        refreshICloudStatusText()
+        iCloudSyncCoordinator.syncNow()
     }
 
-    /// 应用云端快照 v2：纯函数合并，本机独有订阅不丢失，删除通过墓碑传播
-    private func applyICloudSnapshotV2(_ snap: ICloudSyncService.SnapshotV2) {
-        isApplyingICloud = true
-        defer {
-            isApplyingICloud = false
-            ICloudSyncService.lastLocalPushAt = snap.updatedAt
-            refreshICloudStatusText()
-        }
-
-        // 构建本地快照（当前内存状态）
-        let localSnap = ICloudSyncService.SnapshotV2(
-            updatedAt: Date(),
-            deviceID: ICloudSyncService.deviceID,
-            feeds: feeds.map { ICloudSyncService.FeedRecordV2(from: $0, updatedAt: Date()) },
-            groups: groups,
-            settingsData: nil,
-            readLinks: Array(readArticleLinks),
-            favoriteLinks: Set(favoriteArticleLinks),
-            collapsedGroupIDs: collapsedGroupIDs,
-            isUngroupedCollapsed: isUngroupedCollapsed,
-            tombstones: localTombstones
-        )
-
-        // 纯函数合并
-        let merged = ICloudSyncService.mergeSnapshots(local: localSnap, remote: snap, deviceID: ICloudSyncService.deviceID)
-
-        // 应用合并结果
-        groups = merged.groups
-        collapsedGroupIDs = Set(merged.collapsedGroupIDs)
-        isUngroupedCollapsed = merged.isUngroupedCollapsed
-
-        // feeds：按合并结果重建，保留本机文章内容（非 deleted 的条目）
-        var newFeeds: [RSSFeed] = []
-        for rec in merged.feeds where !rec.deleted {
-            let key = AppStore.canonicalLink(rec.url)
-            if var existing = feeds.first(where: { AppStore.canonicalLink($0.url) == key }) {
-                rec.applyMetadata(to: &existing)
-                newFeeds.append(existing)
-            } else {
-                newFeeds.append(rec.makeFeed())
-            }
-        }
-        feeds = newFeeds
-
-        // 应用 tombstones：删除本地对应条目
-        let tombstoneIDs = Set(merged.tombstones.filter { $0.kind == "feed" }.map { $0.id })
-        feeds.removeAll { tombstoneIDs.contains($0.id) }
-
-        // 已读/收藏：并集
-        readArticleLinks.formUnion(merged.readLinks)
-        favoriteArticleLinks.formUnion(Set(merged.favoriteLinks))
-
-        // 更新墓碑
-        localTombstones = merged.tombstones
-
-        // 设置：云端胜出
-        if let data = merged.settingsData,
-           let decoded = try? JSONDecoder().decode(PersistedAppSettings.self, from: data) {
-            applyPersistedSettings(decoded)
-        }
-
-        FeedRepository.saveFeeds(feeds)
-        FeedRepository.saveGroups(groups)
-        persistReadLinks()
-        persistFavoriteLinks()
-        SettingsRepository.save(makePersistedSettings())
-    }
-
-    private func refreshICloudStatusText() {
-        let fmt = DateFormatter()
-        fmt.dateStyle = .short
-        fmt.timeStyle = .short
-        if let cloud = ICloudSyncService.cloudUpdatedAt {
-            iCloudLastSyncText = "云端：\(fmt.string(from: cloud))"
-        } else if let local = ICloudSyncService.lastLocalPushAt {
-            iCloudLastSyncText = "本机已上传：\(fmt.string(from: local))"
-        } else {
-            iCloudLastSyncText = ICloudSyncService.isEnabled ? "等待首次同步…" : "已关闭"
-        }
+    /// 加载失败处理（转发给协调器）
+    func handleFeedsLoadFailure(_ error: Error) {
+        iCloudSyncCoordinator.handleFeedsLoadFailure(error)
+        feedsLoadFailed = iCloudSyncCoordinator.feedsLoadFailed
     }
 
     /// 云端设置快照（不含密钥）
