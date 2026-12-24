@@ -381,6 +381,8 @@ class AppStore: AIService.Runtime {
     let translationCoordinator = TranslationCoordinator()
     /// 订阅刷新协调器（从 AppStore 迁出的独立职责）
     private(set) var feedRefreshCoordinator: FeedRefreshCoordinator!
+    /// AI 对话协调器（从 AppStore 迁出的独立职责）
+    private(set) var aiChatCoordinator: AIChatCoordinator!
     /// 已读/收藏等引起的 feeds 全量落盘防抖任务
     private var pendingFeedsPersistTask: Task<Void, Never>?
     private static let feedsPersistDelayNs: UInt64 = 1_200_000_000
@@ -517,11 +519,13 @@ class AppStore: AIService.Runtime {
             iCloudSyncCoordinator = ICloudSyncCoordinator(store: self)
             articleContentCoordinator = ArticleContentCoordinator(store: self)
             feedRefreshCoordinator = FeedRefreshCoordinator(store: self)
+            aiChatCoordinator = AIChatCoordinator(store: self)
             return
         }
         iCloudSyncCoordinator = ICloudSyncCoordinator(store: self)
         articleContentCoordinator = ArticleContentCoordinator(store: self)
         feedRefreshCoordinator = FeedRefreshCoordinator(store: self)
+        aiChatCoordinator = AIChatCoordinator(store: self)
         iCloudSyncCoordinator.start()
         _ = applyArticleBlacklist()
         if feeds.isEmpty { seedSampleData() }
