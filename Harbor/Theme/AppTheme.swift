@@ -225,7 +225,7 @@ enum ReadingTheme: String, CaseIterable, Codable, Identifiable {
         background: Color(hex: "F6F0E4"),
         cardBackground: Color(hex: "FBF6EB"),
         primaryText: Color(hex: "3D2F1E"),
-        secondaryText: Color(hex: "8A7860"),
+        secondaryText: Color(hex: "7A6854"),
         accent: Color(hex: "A86B2D"),
         accentSoft: Color(hex: "EFE1C4"),
         divider: Color(hex: "E5D8BC"),
@@ -358,6 +358,15 @@ extension EnvironmentValues {
         get { self[ReadingThemeColorsKey.self] }
         set { self[ReadingThemeColorsKey.self] = newValue }
     }
+
+    var appFontFamily: AppFontFamily {
+        get { self[AppFontFamilyKey.self] }
+        set { self[AppFontFamilyKey.self] = newValue }
+    }
+}
+
+private struct AppFontFamilyKey: EnvironmentKey {
+    static let defaultValue = AppFontFamily.system
 }
 
 // MARK: - Design Tokens (Editorial)

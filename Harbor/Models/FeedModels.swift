@@ -224,8 +224,10 @@ struct Article: Identifiable, Codable, Hashable, Sendable {
     var hasFullContent: Bool = false
     /// RSS/Atom `<comments>` 讨论页（如 HN item），优先于 link 抓评论
     var commentsURL: String? = nil
-    /// 阅读进度 0～1
+    /// 阅读进度 0～1（保留用于列表显示）
     var readingProgress: Double = 0
+    /// 阅读位置：段落索引 + 段内偏移（0～1），用于打开文章时恢复精确位置
+    var readerPosition: ReaderPosition = .zero
     /// 用户高亮摘录
     var highlights: [TextHighlight] = []
 
@@ -239,7 +241,7 @@ struct Article: Identifiable, Codable, Hashable, Sendable {
         case id, feedID, feedTitle, title, link, summary, content
         case publishedDate, isRead, isFavorite, translatedTitle, translatedSummary, translatedContent
         case translationEngineName
-        case aiSummary, aiSummaryProvider, interestScore, hasFullContent, commentsURL, readingProgress, highlights
+        case aiSummary, aiSummaryProvider, interestScore, hasFullContent, commentsURL, readingProgress, readerPosition, highlights
     }
 
     init(id: UUID = UUID(), feedID: UUID, feedTitle: String, title: String, link: String,
@@ -275,6 +277,7 @@ struct Article: Identifiable, Codable, Hashable, Sendable {
         self.hasFullContent = hasFullContent
         self.commentsURL = commentsURL
         self.readingProgress = readingProgress
+        self.readerPosition = readerPosition
         self.highlights = highlights
     }
 
@@ -300,6 +303,7 @@ struct Article: Identifiable, Codable, Hashable, Sendable {
         hasFullContent = try c.decodeIfPresent(Bool.self, forKey: .hasFullContent) ?? false
         commentsURL = try c.decodeIfPresent(String.self, forKey: .commentsURL)
         readingProgress = try c.decodeIfPresent(Double.self, forKey: .readingProgress) ?? 0
+        readerPosition = try c.decodeIfPresent(ReaderPosition.self, forKey: .readerPosition) ?? .zero
         highlights = try c.decodeIfPresent([TextHighlight].self, forKey: .highlights) ?? []
     }
 
@@ -321,6 +325,19 @@ struct Article: Identifiable, Codable, Hashable, Sendable {
             return plain.count < 400
         }
         return true
+    }
+}
+
+/// 阅读位置：段落索引 + 段内偏移（0～1）
+struct ReaderPosition: Codable, Hashable, Sendable {
+    var paragraphIndex: Int = 0
+    var offsetInParagraph: Double = 0 // 0～1
+
+    static let zero = ReaderPosition(paragraphIndex: 0, offsetInParagraph: 0)
+
+    /// 是否越界（段落索引超出范围时为 true）
+    func isValid(for paragraphCount: Int) -> Bool {
+        paragraphCount > 0 && paragraphIndex >= 0 && paragraphIndex < paragraphCount
     }
 }
 

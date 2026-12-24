@@ -24,6 +24,11 @@ struct SelectableParagraphView: UIViewRepresentable {
     var onExplain: (String) -> Void
     var onHighlight: ((String) -> Void)? = nil
 
+    /// 阅读主题色板（环境值）
+    @Environment(\.readingTheme) private var readingTheme
+    /// 字体家族（环境值）
+    @Environment(\.appFontFamily) private var appFontFamily
+
     func makeCoordinator() -> Coordinator {
         Coordinator(onOpenURL: onOpenURL, onExplain: onExplain)
     }
@@ -47,7 +52,7 @@ struct SelectableParagraphView: UIViewRepresentable {
         tv.delaysContentTouches = false
         tv.isUserInteractionEnabled = true
         tv.linkTextAttributes = [
-            .foregroundColor: UIColor.tintColor,
+            .foregroundColor: UIColor(readingTheme.accent),
             .underlineStyle: NSUnderlineStyle.single.rawValue
         ]
         context.coordinator.onExplain = onExplain
@@ -88,14 +93,14 @@ struct SelectableParagraphView: UIViewRepresentable {
     private var contentMark: String {
         let sample = attributed.characters
         let len = sample.count
-        // 取头尾少量字符即可区分段落，避免对整段 String 做 hashValue
         let head = String(sample.prefix(24))
         let tail = len > 48 ? String(sample.suffix(16)) : ""
         let cat = UIApplication.shared.preferredContentSizeCategory.rawValue
         let lh = String(format: "%.2f", lineHeight)
         let ps = String(format: "%.2f", paragraphSpacing)
         let ind = String(format: "%.1f", firstLineIndentEm)
-        return "\(typography)-\(role)-\(Int(fontSize))-\(lh)-\(ps)-\(ind)-\(cat)-\(len)-\(head)-\(tail)"
+        // 把主题与字体加入标记，切换后要刷新
+        return "\(typography)-\(role)-\(Int(fontSize))-\(lh)-\(ps)-\(ind)-\(cat)-\(readingTheme.name)-\(appFontFamily.rawValue)-\(len)-\(head)-\(tail)"
     }
 
     private func apply(to tv: UITextView, coordinator: Coordinator, mark: String? = nil) {
@@ -115,7 +120,13 @@ struct SelectableParagraphView: UIViewRepresentable {
         }()
         // Dynamic Type: scale user/base size with system content size category
         let scaledSize = UIFontMetrics(forTextStyle: metricsStyle).scaledValue(for: fontSize)
-        let font = UIFont.systemFont(ofSize: scaledSize, weight: weight)
+        // 正文与标题按 appFontFamily 生成 UIFont，保留 Dynamic Type；代码块仍用等宽字体
+        let font = AppTypography.font(
+            size: CGFloat(scaledSize),
+            weight: weight,
+            family: appFontFamily,
+            textStyle: metricsStyle
+        )
         let para = NSMutableParagraphStyle()
         para.alignment = .natural
         para.lineBreakMode = .byWordWrapping
@@ -139,13 +150,19 @@ struct SelectableParagraphView: UIViewRepresentable {
                 para.lineHeightMultiple = lh
                 para.paragraphSpacing = max(6, scaledSize * gapMul * 0.55)
             case .latin:
-                // 拉丁文默认不强制首行缩进；用户显式 >0 时仍生效
                 para.firstLineHeadIndent = firstLineIndentEm > 0.05 ? scaledSize * firstLineIndentEm : 0
                 para.lineHeightMultiple = lh
                 para.paragraphSpacing = max(8, scaledSize * gapMul * 0.7)
             }
         }
-        let textColor: UIColor = (role == .quote) ? .secondaryLabel : .label
+        // 正文、引用、链接颜色取当前阅读主题（环境值 readingTheme/theme）
+        let textColor: UIColor = {
+            switch role {
+            case .quote: return UIColor(readingTheme.secondaryText)
+            default: return UIColor(readingTheme.primaryText)
+            }
+        }()
+        let linkColor = UIColor(readingTheme.accent)
         let mono = UIFont.monospacedSystemFont(ofSize: scaledSize * 0.92, weight: .regular)
         // 先统一段落样式与正文字体，再只对有 link/背景的区间细调，减少 enumerate 开销
         mutable.addAttributes([
@@ -153,6 +170,10 @@ struct SelectableParagraphView: UIViewRepresentable {
             .foregroundColor: textColor,
             .paragraphStyle: para
         ], range: full)
+        // 中文标题字距归零（英文保持默认字距）
+        if typography == .chinese, role == .heading {
+            mutable.addAttribute(.kern, value: 0.0, range: full)
+        }
         mutable.enumerateAttributes(in: full, options: []) { attrs, range, _ in
             var needsWrite = false
             var next = attrs
@@ -172,7 +193,8 @@ struct SelectableParagraphView: UIViewRepresentable {
                 needsWrite = true
             }
             if attrs[.link] != nil {
-                // 保留链接色，不覆盖 foreground
+                // 链接颜色取主题强调色
+                next[.foregroundColor] = linkColor
                 needsWrite = true
             }
             if needsWrite {
