@@ -256,6 +256,7 @@ struct Article: Identifiable, Codable, Hashable, Sendable {
          hasFullContent: Bool = false,
          commentsURL: String? = nil,
          readingProgress: Double = 0,
+         readerPosition: ReaderPosition = .zero,
          highlights: [TextHighlight] = []) {
         self.id = id
         self.feedID = feedID
