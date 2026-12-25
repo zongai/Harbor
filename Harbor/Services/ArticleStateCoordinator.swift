@@ -129,7 +129,6 @@ final class ArticleStateCoordinator {
         }
         persistReadLinks()
     }
-}
 
     // MARK: - 查询与水合
 
@@ -295,4 +294,4 @@ final class ArticleStateCoordinator {
         }
         if changed, persist { store.saveToStorage() }
     }
-
+}
