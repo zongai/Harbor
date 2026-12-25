@@ -644,7 +644,7 @@ enum AppTypography {
 
     /// 当前选用的字体家族（由设置写入 UserDefaults）
     static var family: AppFontFamily {
-        if let raw = UserDefaults.standard.string(forKey: "appFontFamily"),
+        if let raw = AppStorageEnvironment.defaults.string(forKey: "appFontFamily"),
            let f = AppFontFamily(rawValue: raw) {
             return f
         }

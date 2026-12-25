@@ -49,9 +49,7 @@ final class BookTTSController {
     // MARK: - Cache paths
 
     private static var rootURL: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let url = base.appendingPathComponent("Harbor/TTSAudio", isDirectory: true)
+        let url = AppStorageEnvironment.fileRoot.appendingPathComponent("TTSAudio", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
@@ -700,9 +698,7 @@ enum BookTTSPositionStore {
     }
 
     private static var dir: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let url = base.appendingPathComponent("Harbor/TTSPosition", isDirectory: true)
+        let url = AppStorageEnvironment.fileRoot.appendingPathComponent("TTSPosition", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
@@ -778,9 +774,7 @@ private actor TTSInFlight {
 
 enum BookJobProgress {
     private static var dir: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let url = base.appendingPathComponent("Harbor/BookJobs", isDirectory: true)
+        let url = AppStorageEnvironment.fileRoot.appendingPathComponent("BookJobs", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
@@ -894,9 +888,9 @@ enum BookJobProgress {
             return snap.fromChapterIndex
         }
         let chapters = book.chapters.sorted { $0.index < $1.index }
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let ttsRoot = base.appendingPathComponent("Harbor/TTSAudio/\(book.id.uuidString)", isDirectory: true)
+        let ttsRoot = AppStorageEnvironment.fileRoot
+            .appendingPathComponent("TTSAudio", isDirectory: true)
+            .appendingPathComponent(book.id.uuidString, isDirectory: true)
         for ch in chapters {
             let chDir = ttsRoot.appendingPathComponent(ch.id.uuidString, isDirectory: true)
             // 无目录或空 → 视为未完成

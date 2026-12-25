@@ -14,9 +14,7 @@ final class BookLibrary {
     private static let indexFileName = "library_index.json"
 
     private static var rootURL: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let url = base.appendingPathComponent("Harbor/Books", isDirectory: true)
+        let url = AppStorageEnvironment.fileRoot.appendingPathComponent("Books", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }

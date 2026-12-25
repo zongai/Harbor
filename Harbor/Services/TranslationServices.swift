@@ -1268,8 +1268,8 @@ enum TranslationCache {
     }
 
     private static var fileURL: URL {
-        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
+        let dir = AppStorageEnvironment.fileRoot.appendingPathComponent("TranslationCache", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent(fileName)
     }
 

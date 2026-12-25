@@ -6,7 +6,7 @@ import Foundation
 /// 快照 v2 引入墓碑、每项修改时间、设备 ID，支持增量合并与删除传播。
 /// 与 v1 保持双向兼容：读取 v1 不丢数据，写入时根据对端能力选择 v1/v2 编码。
 enum ICloudSyncService {
-    private static let store = NSUbiquitousKeyValueStore.default
+    private static var store: UbiquitousKeyValueStoring { AppStorageEnvironment.iCloudStore }
     private static let snapshotKeyV2 = "harbor.sync.snapshot.v2"
     private static let snapshotKeyV1 = "harbor.sync.snapshot.v1"
     private static let localUpdatedKey = "harbor.sync.localUpdatedAt"
@@ -24,30 +24,30 @@ enum ICloudSyncService {
     /// 默认开启；用户可在设置中关闭
     static var isEnabled: Bool {
         get {
-            if UserDefaults.standard.object(forKey: enabledKey) == nil { return true }
-            return UserDefaults.standard.bool(forKey: enabledKey)
+            if AppStorageEnvironment.defaults.object(forKey: enabledKey) == nil { return true }
+            return AppStorageEnvironment.defaults.bool(forKey: enabledKey)
         }
-        set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
+        set { AppStorageEnvironment.defaults.set(newValue, forKey: enabledKey) }
     }
 
     static var lastLocalPushAt: Date? {
-        get { UserDefaults.standard.object(forKey: localUpdatedKey) as? Date }
+        get { AppStorageEnvironment.defaults.object(forKey: localUpdatedKey) as? Date }
         set {
             if let newValue {
-                UserDefaults.standard.set(newValue, forKey: localUpdatedKey)
+                AppStorageEnvironment.defaults.set(newValue, forKey: localUpdatedKey)
             } else {
-                UserDefaults.standard.removeObject(forKey: localUpdatedKey)
+                AppStorageEnvironment.defaults.removeObject(forKey: localUpdatedKey)
             }
         }
     }
 
     /// 本设备唯一标识，首次访问时生成并持久化
     static var deviceID: String {
-        if let id = UserDefaults.standard.string(forKey: deviceIDKey), !id.isEmpty {
+        if let id = AppStorageEnvironment.defaults.string(forKey: deviceIDKey), !id.isEmpty {
             return id
         }
         let id = UUID().uuidString
-        UserDefaults.standard.set(id, forKey: deviceIDKey)
+        AppStorageEnvironment.defaults.set(id, forKey: deviceIDKey)
         return id
     }
 

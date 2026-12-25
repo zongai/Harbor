@@ -6,12 +6,9 @@ enum OfflineCache {
 
     // MARK: - Paths
 
-    private static let rootName = "Harbor"
-
+    /// 根目录取自 AppStorageEnvironment（生产 = Application Support/Harbor；测试 = 临时目录）
     private static var rootURL: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let url = base.appendingPathComponent(rootName, isDirectory: true)
+        let url = AppStorageEnvironment.fileRoot
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
@@ -37,7 +34,8 @@ enum OfflineCache {
         rootURL.appendingPathComponent("chat_conversations.json")
     }
 
-    private static var articlesDir: URL {
+    /// 测试可访问（@testable）；生产调用方仍通过高层 API
+    static var articlesDir: URL {
         let u = rootURL.appendingPathComponent("articles", isDirectory: true)
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
         return u
@@ -79,7 +77,8 @@ enum OfflineCache {
     }
 
     /// 稳定缓存键：规范化 URL → djb2 + 长度
-    private static func key(for raw: String) -> String {
+    /// 测试可访问（@testable）
+    static func key(for raw: String) -> String {
         let s = normalizeLink(raw).lowercased()
         var hash: UInt64 = 5381
         for b in s.utf8 {
@@ -101,11 +100,11 @@ enum OfflineCache {
             try data.write(to: feedsFileURL, options: [.atomic])
             let light = slim.map { LightFeed(id: $0.id, title: $0.title, url: $0.url) }
             if let lightData = try? JSONEncoder().encode(light) {
-                UserDefaults.standard.set(lightData, forKey: "feeds_light")
+                AppStorageEnvironment.defaults.set(lightData, forKey: "feeds_light")
             }
         } catch {
             if let data = try? JSONEncoder().encode(slim) {
-                UserDefaults.standard.set(data, forKey: "feeds")
+                AppStorageEnvironment.defaults.set(data, forKey: "feeds")
             }
         }
     }
@@ -117,7 +116,7 @@ enum OfflineCache {
         try data.write(to: feedsFileURL, options: [.atomic])
         let light = slim.map { LightFeed(id: $0.id, title: $0.title, url: $0.url) }
         if let lightData = try? JSONEncoder().encode(light) {
-            UserDefaults.standard.set(lightData, forKey: "feeds_light")
+            AppStorageEnvironment.defaults.set(lightData, forKey: "feeds_light")
         }
     }
 
@@ -161,10 +160,10 @@ enum OfflineCache {
             return .success(feeds)
         } catch {
             // 2) 迁移旧 UserDefaults（磁盘文件损坏时尝试旧格式）
-            if let udData = UserDefaults.standard.data(forKey: "feeds"),
+            if let udData = AppStorageEnvironment.defaults.data(forKey: "feeds"),
                let feeds = try? JSONDecoder().decode([RSSFeed].self, from: udData) {
                 saveFeeds(feeds)
-                UserDefaults.standard.removeObject(forKey: "feeds")
+                AppStorageEnvironment.defaults.removeObject(forKey: "feeds")
                 return .success(feeds)
             }
             return .failure(error)
@@ -197,7 +196,7 @@ enum OfflineCache {
             try data.write(to: chatsFileURL, options: [.atomic])
         } catch {
             if let data = try? JSONEncoder().encode(conversations) {
-                UserDefaults.standard.set(data, forKey: "chat_conversations")
+                AppStorageEnvironment.defaults.set(data, forKey: "chat_conversations")
             }
         }
     }
@@ -207,10 +206,10 @@ enum OfflineCache {
            let list = try? JSONDecoder().decode([ChatConversation].self, from: data) {
             return list
         }
-        if let data = UserDefaults.standard.data(forKey: "chat_conversations"),
+        if let data = AppStorageEnvironment.defaults.data(forKey: "chat_conversations"),
            let list = try? JSONDecoder().decode([ChatConversation].self, from: data) {
             saveChatConversations(list)
-            UserDefaults.standard.removeObject(forKey: "chat_conversations")
+            AppStorageEnvironment.defaults.removeObject(forKey: "chat_conversations")
             return list
         }
         return nil

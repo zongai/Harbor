@@ -215,7 +215,7 @@ struct PersistedAppSettings: Codable {
 
 enum SettingsRepository {
     static func save(_ s: PersistedAppSettings) {
-        let d = UserDefaults.standard
+        let d = AppStorageEnvironment.defaults
         d.set(s.fontSize, forKey: "fontSize")
         d.set(s.listTitleFontSize, forKey: "listTitleFontSize")
         d.set(s.listSummaryFontSize, forKey: "listSummaryFontSize")
@@ -293,7 +293,7 @@ enum SettingsRepository {
     }
 
     static func load() -> PersistedAppSettings {
-        let d = UserDefaults.standard
+        let d = AppStorageEnvironment.defaults
         var s = PersistedAppSettings()
         s.fontSize = d.object(forKey: "fontSize") as? Double ?? 17
         s.listTitleFontSize = d.object(forKey: "listTitleFontSize") as? Double ?? 18
@@ -463,9 +463,9 @@ enum SettingsRepository {
 
     private static func setUUID(_ id: UUID?, key: String) {
         if let id {
-            UserDefaults.standard.set(id.uuidString, forKey: key)
+            AppStorageEnvironment.defaults.set(id.uuidString, forKey: key)
         } else {
-            UserDefaults.standard.removeObject(forKey: key)
+            AppStorageEnvironment.defaults.removeObject(forKey: key)
         }
     }
 
@@ -476,7 +476,7 @@ enum SettingsRepository {
 
     /// 抛错版本的 save，供持久化协议使用
     static func saveThrowing(_ s: PersistedAppSettings) throws {
-        let d = UserDefaults.standard
+        let d = AppStorageEnvironment.defaults
         do {
             try save(s)
         } catch {

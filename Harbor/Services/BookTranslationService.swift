@@ -80,9 +80,7 @@ struct BookChapterTranslation: Codable, Sendable {
 /// 章节翻译缓存 + 按段对齐（复用 AppStore.translateLongText / translateText）
 enum BookTranslationService {
     private static var rootURL: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let url = base.appendingPathComponent("Harbor/BookTranslations", isDirectory: true)
+        let url = AppStorageEnvironment.fileRoot.appendingPathComponent("BookTranslations", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }

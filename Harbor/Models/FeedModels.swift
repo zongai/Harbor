@@ -859,7 +859,7 @@ struct ChatConversation: Identifiable, Codable, Hashable {
 // MARK: - Keychain (Security.framework; migrates legacy UserDefaults Base64)
 
 enum Keychain {
-    private static let service = "com.example.Harbor.keys"
+    private static var service: String { AppStorageEnvironment.keychainService }
     private static let legacyPrefix = "feed_kc_"
 
     /// 写入钥匙串。必须先清掉 **可同步 + 本机** 全部变体，否则旧的 iCloud 同步条目删不掉，
@@ -892,7 +892,7 @@ enum Keychain {
             syncStatus = SecItemUpdate(q as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         }
         if syncStatus == errSecSuccess {
-            UserDefaults.standard.removeObject(forKey: legacyPrefix + key)
+            AppStorageEnvironment.defaults.removeObject(forKey: legacyPrefix + key)
             return
         }
 
@@ -920,7 +920,7 @@ enum Keychain {
                 SecItemUpdate(base as CFDictionary, [kSecValueData as String: data] as CFDictionary)
             }
         }
-        UserDefaults.standard.removeObject(forKey: legacyPrefix + key)
+        AppStorageEnvironment.defaults.removeObject(forKey: legacyPrefix + key)
     }
 
     static func load(key: String) -> String? {
@@ -957,7 +957,7 @@ enum Keychain {
             save(key: key, value: s)
             return s
         }
-        if let encoded = UserDefaults.standard.string(forKey: legacyPrefix + key),
+        if let encoded = AppStorageEnvironment.defaults.string(forKey: legacyPrefix + key),
            let data = Data(base64Encoded: encoded),
            let s = String(data: data, encoding: .utf8), !s.isEmpty {
             save(key: key, value: s)
@@ -991,7 +991,7 @@ enum Keychain {
             kSecAttrAccount as String: key
         ]
         SecItemDelete(plain as CFDictionary)
-        UserDefaults.standard.removeObject(forKey: legacyPrefix + key)
+        AppStorageEnvironment.defaults.removeObject(forKey: legacyPrefix + key)
     }
 }
 

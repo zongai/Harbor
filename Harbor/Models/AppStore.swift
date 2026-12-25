@@ -557,7 +557,7 @@ class AppStore: AIService.Runtime {
         iCloudSyncCoordinator.start()
         _ = applyArticleBlacklist()
         if feeds.isEmpty { seedSampleData() }
-        if UserDefaults.standard.string(forKey: "defaultTranslationEngine") == "Gemini" {
+        if AppStorageEnvironment.defaults.string(forKey: "defaultTranslationEngine") == "Gemini" {
             defaultTranslationEngine = .ai
             if defaultTranslationProviderID == nil {
                 defaultTranslationProviderID = aiProviders.first(where: { $0.kind == "gemini" })?.id

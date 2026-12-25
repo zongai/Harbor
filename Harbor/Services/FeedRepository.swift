@@ -26,7 +26,7 @@ enum FeedRepository {
     // MARK: Groups
 
     static func loadGroups() -> [FeedGroup] {
-        guard let data = UserDefaults.standard.data(forKey: groupsKey),
+        guard let data = AppStorageEnvironment.defaults.data(forKey: groupsKey),
               let decoded = try? JSONDecoder().decode([FeedGroup].self, from: data) else {
             return []
         }
@@ -35,7 +35,7 @@ enum FeedRepository {
 
     static func saveGroups(_ groups: [FeedGroup]) {
         if let data = try? JSONEncoder().encode(groups) {
-            UserDefaults.standard.set(data, forKey: groupsKey)
+            AppStorageEnvironment.defaults.set(data, forKey: groupsKey)
         }
     }
 
@@ -44,66 +44,66 @@ enum FeedRepository {
         guard let data = try? JSONEncoder().encode(groups) else {
             throw PersistenceError.invalidData
         }
-        UserDefaults.standard.set(data, forKey: groupsKey)
+        AppStorageEnvironment.defaults.set(data, forKey: groupsKey)
     }
 
     // MARK: Collapse UI state
 
     static func loadCollapsedGroupIDs() -> Set<UUID> {
-        guard let arr = UserDefaults.standard.array(forKey: collapsedKey) as? [String] else {
+        guard let arr = AppStorageEnvironment.defaults.array(forKey: collapsedKey) as? [String] else {
             return []
         }
         return Set(arr.compactMap(UUID.init(uuidString:)))
     }
 
     static func loadIsUngroupedCollapsed() -> Bool {
-        UserDefaults.standard.bool(forKey: ungroupedCollapsedKey)
+        AppStorageEnvironment.defaults.bool(forKey: ungroupedCollapsedKey)
     }
 
     static func saveCollapsedState(groupIDs: Set<UUID>, isUngroupedCollapsed: Bool) {
-        UserDefaults.standard.set(groupIDs.map(\.uuidString), forKey: collapsedKey)
-        UserDefaults.standard.set(isUngroupedCollapsed, forKey: ungroupedCollapsedKey)
+        AppStorageEnvironment.defaults.set(groupIDs.map(\.uuidString), forKey: collapsedKey)
+        AppStorageEnvironment.defaults.set(isUngroupedCollapsed, forKey: ungroupedCollapsedKey)
     }
 
     /// 抛错版本的 saveCollapsedState
     static func saveCollapsedStateThrowing(groupIDs: Set<UUID>, isUngroupedCollapsed: Bool) throws {
-        UserDefaults.standard.set(groupIDs.map(\.uuidString), forKey: collapsedKey)
-        UserDefaults.standard.set(isUngroupedCollapsed, forKey: ungroupedCollapsedKey)
+        AppStorageEnvironment.defaults.set(groupIDs.map(\.uuidString), forKey: collapsedKey)
+        AppStorageEnvironment.defaults.set(isUngroupedCollapsed, forKey: ungroupedCollapsedKey)
     }
 
     // MARK: Read links（即时写入，不依赖 feeds 防抖）
 
     static func loadReadLinks() -> Set<String> {
-        guard let arr = UserDefaults.standard.array(forKey: readLinksKey) as? [String] else {
+        guard let arr = AppStorageEnvironment.defaults.array(forKey: readLinksKey) as? [String] else {
             return []
         }
         return Set(arr)
     }
 
     static func saveReadLinks(_ links: Set<String>) {
-        UserDefaults.standard.set(Array(links), forKey: readLinksKey)
+        AppStorageEnvironment.defaults.set(Array(links), forKey: readLinksKey)
     }
 
     /// 抛错版本的 saveReadLinks
     static func saveReadLinksThrowing(_ links: Set<String>) throws {
-        UserDefaults.standard.set(Array(links), forKey: readLinksKey)
+        AppStorageEnvironment.defaults.set(Array(links), forKey: readLinksKey)
     }
 
     // MARK: Favorite links（即时写入，防抖窗口内杀进程不丢收藏）
 
     static func loadFavoriteLinks() -> Set<String> {
-        guard let arr = UserDefaults.standard.array(forKey: favoriteLinksKey) as? [String] else {
+        guard let arr = AppStorageEnvironment.defaults.array(forKey: favoriteLinksKey) as? [String] else {
             return []
         }
         return Set(arr)
     }
 
     static func saveFavoriteLinks(_ links: Set<String>) {
-        UserDefaults.standard.set(Array(links), forKey: favoriteLinksKey)
+        AppStorageEnvironment.defaults.set(Array(links), forKey: favoriteLinksKey)
     }
 
     /// 抛错版本的 saveFavoriteLinks
     static func saveFavoriteLinksThrowing(_ links: Set<String>) throws {
-        UserDefaults.standard.set(Array(links), forKey: favoriteLinksKey)
+        AppStorageEnvironment.defaults.set(Array(links), forKey: favoriteLinksKey)
     }
 }

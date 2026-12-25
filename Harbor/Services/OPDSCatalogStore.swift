@@ -8,9 +8,7 @@ final class OPDSCatalogStore {
     private(set) var catalogs: [OPDSCatalog] = []
 
     private static var fileURL: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let dir = base.appendingPathComponent("Harbor", isDirectory: true)
+        let dir = AppStorageEnvironment.fileRoot
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("opds_catalogs.json")
     }
