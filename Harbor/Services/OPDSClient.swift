@@ -235,6 +235,12 @@ enum OPDSClient {
     private static func applyBasicAuth(to request: inout URLRequest, username: String?, password: String?) {
         let user = username?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !user.isEmpty else { return }
+        // 仅 HTTPS 或局域网主机发送凭据（F14）
+        guard let url = request.url, let host = url.host?.lowercased() else { return }
+        let scheme = (url.scheme ?? "").lowercased()
+        let isLocal = host == "localhost" || host.hasPrefix("127.") || host.hasPrefix("10.")
+            || host.hasPrefix("192.168.") || host.hasPrefix("172.")
+        guard scheme == "https" || isLocal else { return }
         let pass = password ?? ""
         let token = Data("\(user):\(pass)".utf8).base64EncodedString()
         request.setValue("Basic \(token)", forHTTPHeaderField: "Authorization")

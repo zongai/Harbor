@@ -37,15 +37,23 @@ final class TranslationCoordinator: @unchecked Sendable {
         return false
     }
 
+    /// 连续限流次数，用于指数退避
+    private var limitStrikes: [TranslationEngine: Int] = [:]
+
     func markLimited(_ engine: TranslationEngine, minutes: Double = 5) {
         lock.lock()
-        limitedUntil[engine] = Date().addingTimeInterval(minutes * 60)
+        let strikes = (limitStrikes[engine] ?? 0) + 1
+        limitStrikes[engine] = min(strikes, 6)
+        let backoff = minutes * pow(2.0, Double(strikes - 1))
+        let capped = min(backoff, 60) // 最长 60 分钟
+        limitedUntil[engine] = Date().addingTimeInterval(capped * 60)
         lock.unlock()
     }
 
     func clearLimit(_ engine: TranslationEngine) {
         lock.lock()
         limitedUntil[engine] = nil
+        limitStrikes[engine] = nil
         lock.unlock()
     }
 

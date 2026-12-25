@@ -3754,14 +3754,24 @@ class AppStore: AIService.Runtime {
         await cacheMaintenanceCoordinator.clearOfflineContentCacheAsync()
     }
 
-    func updateReadingProgress(articleID: UUID, progress: Double, persist: Bool = true) {
+    func updateReadingProgress(articleID: UUID, progress: Double, position: ReaderPosition? = nil, persist: Bool = true) {
         let p = min(1, max(0, progress))
         for i in feeds.indices {
             if let j = feeds[i].articles.firstIndex(where: { $0.id == articleID }) {
                 let old = feeds[i].articles[j].readingProgress
-                if abs(old - p) < 0.05, p < 0.98 { return }
-                feeds[i].articles[j].readingProgress = p
-                // 默认仅在离开阅读页等时机 persist，避免滚动写盘卡顿
+                // 允许向回读更新；末尾强制 100%
+                let finalP = p >= 0.98 ? 1.0 : p
+                if abs(old - finalP) < 0.02, position == nil, finalP < 1.0 { return }
+                feeds[i].articles[j].readingProgress = finalP
+                if let position {
+                    feeds[i].articles[j].readerPosition = position
+                } else {
+                    // 由进度近似段落锚点，供恢复滚动
+                    feeds[i].articles[j].readerPosition = ReaderPosition(
+                        paragraphIndex: max(0, Int(finalP * 100)),
+                        offsetInParagraph: finalP
+                    )
+                }
                 if persist { saveToStorage() }
                 return
             }

@@ -174,10 +174,20 @@ final class AIChatCoordinator {
         if !system.isEmpty {
             history.append((.system, system))
         }
-        let recent = (conversations.first(where: { $0.id == conversationID })?.messages ?? conv.messages)
+        let recentMsgs = Array((conversations.first(where: { $0.id == conversationID })?.messages ?? conv.messages)
             .filter { !$0.isError }
-            .suffix(40)
-        for m in recent {
+            .suffix(40))
+        // 总字符预算，超长从最早消息裁（F14）
+        let maxHistoryCharacters = 24_000
+        var totalChars = 0
+        var keptMsgs: [ChatMessage] = []
+        for m in recentMsgs.reversed() {
+            let n = m.content.count
+            if totalChars + n > maxHistoryCharacters, !keptMsgs.isEmpty { break }
+            keptMsgs.append(m)
+            totalChars += n
+        }
+        for m in keptMsgs.reversed() {
             history.append((m.role, m.content))
         }
 

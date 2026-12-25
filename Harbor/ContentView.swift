@@ -38,6 +38,7 @@ struct ContentView: View {
         }
         .environment(\.theme, tokens)
         .environment(\.readingTheme, readingTheme.colors(for: scheme))
+        .environment(\.appFontFamily, store.appFontFamily)
         .preferredColorScheme(store.appearanceMode.preferredColorScheme)
         .onChange(of: scenePhase) { _, phase in
             // 进入后台立即刷盘，缩短防抖崩溃窗口

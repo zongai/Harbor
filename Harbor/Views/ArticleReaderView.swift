@@ -331,7 +331,8 @@ struct ArticleReaderView: View {
             if abs(newY - box.lastY) > 24 {
                 let h = max(box.contentHeight, box.viewportHeight + 1)
                 let p = min(1, max(0, Double((newY + box.viewportHeight) / h)))
-                if p > box.progress + 0.05 {
+                // 允许向回读时更新位置
+                if abs(p - box.progress) > 0.02 {
                     box.progress = p
                 }
                 box.lastY = newY
@@ -358,7 +359,13 @@ struct ArticleReaderView: View {
         }
         .onDisappear {
             let p = readProgressBox.progress
-            if p > 0.05 {
+            if p > 0.02 {
+                store.updateReadingProgress(articleID: currentArticle.id, progress: p, persist: true)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            let p = readProgressBox.progress
+            if p > 0.02 {
                 store.updateReadingProgress(articleID: currentArticle.id, progress: p, persist: true)
             }
         }
@@ -386,7 +393,7 @@ struct ArticleReaderView: View {
                         .accessibilityHidden(true)
                 }
                 // Editorial reading progress — 1pt hairline under chrome
-                if showChrome, displayProgress > 0.02 {
+                if displayProgress > 0.02 {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
                             Rectangle()
@@ -412,7 +419,9 @@ struct ArticleReaderView: View {
                     guard !suppressArticleSwipe else { return }
                     // 避开屏幕左右边缘（系统返回/全屏手势区约 20–24pt）
                     let startX = value.startLocation.x
-                    guard startX > 28 else { return }
+                    // 左右边缘都避让系统返回/边缘手势
+                    let screenW = UIScreen.main.bounds.width
+                    guard startX > 28, startX < screenW - 28 else { return }
                     let dx = value.translation.width
                     let dy = value.translation.height
                     guard abs(dx) > 140,
@@ -429,6 +438,8 @@ struct ArticleReaderView: View {
         .simultaneousGesture(
             TapGesture().onEnded {
                 guard !suppressArticleSwipe else { return }
+                // VoiceOver 下工具栏始终可达，不切换隐藏
+                if UIAccessibility.isVoiceOverRunning { return }
                 withAnimation(AppMotion.optional(AppMotion.chrome, reduceMotion: reduceMotion)) {
                     showChrome.toggle()
                 }

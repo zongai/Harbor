@@ -1217,9 +1217,15 @@ enum TranslationPolish {
 // MARK: - 翻译结果缓存（参考 Readest：provider + 语言 + 原文）
 
 enum TranslationCache {
-    private static let memory = NSCache<NSString, NSString>()
+    private static let memory: NSCache<NSString, NSString> = {
+        let c = NSCache<NSString, NSString>()
+        c.countLimit = 500
+        c.totalCostLimit = 8 * 1024 * 1024
+        return c
+    }()
     private static let fileName = "translation_cache_v1.json"
-    private static var disk: [String: String] = loadDisk()
+    /// 带写入时间，便于按时间淘汰
+    private static var disk: [String: (value: String, at: Date)] = loadDiskTimed()
     private static let lock = NSLock()
     private static let maxDiskEntries = 4000
 
@@ -1240,10 +1246,10 @@ enum TranslationCache {
             return m
         }
         lock.lock()
-        let v = disk[k]
+        let v = disk[k]?.value
         lock.unlock()
         if let v {
-            memory.setObject(v as NSString, forKey: k as NSString)
+            memory.setObject(v as NSString, forKey: k as NSString, cost: v.utf8.count)
         }
         return v
     }
@@ -1252,17 +1258,18 @@ enum TranslationCache {
         let trimmed = translation.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !trimmed.isEmpty else { return }
         let k = key(text: text, target: targetLang.rawValue, provider: provider)
-        memory.setObject(trimmed as NSString, forKey: k as NSString)
+        memory.setObject(trimmed as NSString, forKey: k as NSString, cost: trimmed.utf8.count)
         lock.lock()
-        disk[k] = trimmed
+        disk[k] = (trimmed, Date())
         if disk.count > maxDiskEntries {
-            // 粗暴裁半：JSON 无序，足够用
+            // 按时间淘汰最旧条目
+            let sorted = disk.sorted { $0.value.at < $1.value.at }
             let drop = disk.count - maxDiskEntries / 2
-            for key in disk.keys.prefix(drop) {
-                disk.removeValue(forKey: key)
+            for i in 0..<drop {
+                disk.removeValue(forKey: sorted[i].key)
             }
         }
-        let snapshot = disk
+        let snapshot = disk.mapValues { $0.value }
         lock.unlock()
         saveDisk(snapshot)
     }

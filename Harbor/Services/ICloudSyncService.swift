@@ -124,9 +124,38 @@ enum ICloudSyncService {
 
     struct Tombstone: Codable, Hashable {
         var id: UUID
-        var kind: String // "feed" | "article"
+        /// "feed" | "group"
+        var kind: String
         var deletedAt: Date
         var deviceID: String
+        /// 规范化 URL（feed）或 group UUID 字符串；旧快照可能为空
+        var key: String?
+
+        init(id: UUID, kind: String, deletedAt: Date, deviceID: String, key: String? = nil) {
+            self.id = id
+            self.kind = kind
+            self.deletedAt = deletedAt
+            self.deviceID = deviceID
+            self.key = key
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(UUID.self, forKey: .id)
+            kind = try c.decode(String.self, forKey: .kind)
+            deletedAt = try c.decode(Date.self, forKey: .deletedAt)
+            deviceID = try c.decodeIfPresent(String.self, forKey: .deviceID) ?? ""
+            key = try c.decodeIfPresent(String.self, forKey: .key)
+        }
+
+        enum CodingKeys: String, CodingKey { case id, kind, deletedAt, deviceID, key }
+    }
+
+    /// 已读/收藏可传播 false 的状态项
+    struct FlagEntry: Codable, Hashable {
+        var link: String
+        var value: Bool
+        var updatedAt: Date
     }
 
     struct SnapshotV2: Codable {
@@ -141,11 +170,108 @@ enum ICloudSyncService {
         var collapsedGroupIDs: [UUID]
         var isUngroupedCollapsed: Bool
         var tombstones: [Tombstone] = []
+        /// 带时间戳的已读状态（可含 false）；缺省时回退 readLinks 并集
+        var readFlags: [FlagEntry] = []
+        /// 带时间戳的收藏状态（可含 false）
+        var favoriteFlags: [FlagEntry] = []
+        /// 推送被拒绝（超容量）时由协调器读取展示
+        var capacityExceeded: Bool = false
+
+        enum CodingKeys: String, CodingKey {
+            case version, updatedAt, deviceID, feeds, groups, settingsData
+            case readLinks, favoriteLinks, collapsedGroupIDs, isUngroupedCollapsed
+            case tombstones, readFlags, favoriteFlags, capacityExceeded
+        }
+
+        init(
+            version: Int = 2,
+            updatedAt: Date,
+            deviceID: String,
+            feeds: [FeedRecordV2],
+            groups: [FeedGroup],
+            settingsData: Data?,
+            readLinks: [String],
+            favoriteLinks: [String],
+            collapsedGroupIDs: [UUID],
+            isUngroupedCollapsed: Bool,
+            tombstones: [Tombstone] = [],
+            readFlags: [FlagEntry] = [],
+            favoriteFlags: [FlagEntry] = [],
+            capacityExceeded: Bool = false
+        ) {
+            self.version = version
+            self.updatedAt = updatedAt
+            self.deviceID = deviceID
+            self.feeds = feeds
+            self.groups = groups
+            self.settingsData = settingsData
+            self.readLinks = readLinks
+            self.favoriteLinks = favoriteLinks
+            self.collapsedGroupIDs = collapsedGroupIDs
+            self.isUngroupedCollapsed = isUngroupedCollapsed
+            self.tombstones = tombstones
+            self.readFlags = readFlags
+            self.favoriteFlags = favoriteFlags
+            self.capacityExceeded = capacityExceeded
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 2
+            updatedAt = try c.decode(Date.self, forKey: .updatedAt)
+            deviceID = try c.decodeIfPresent(String.self, forKey: .deviceID) ?? ""
+            feeds = try c.decodeIfPresent([FeedRecordV2].self, forKey: .feeds) ?? []
+            groups = try c.decodeIfPresent([FeedGroup].self, forKey: .groups) ?? []
+            settingsData = try c.decodeIfPresent(Data.self, forKey: .settingsData)
+            readLinks = try c.decodeIfPresent([String].self, forKey: .readLinks) ?? []
+            favoriteLinks = try c.decodeIfPresent([String].self, forKey: .favoriteLinks) ?? []
+            collapsedGroupIDs = try c.decodeIfPresent([UUID].self, forKey: .collapsedGroupIDs) ?? []
+            isUngroupedCollapsed = try c.decodeIfPresent(Bool.self, forKey: .isUngroupedCollapsed) ?? false
+            tombstones = try c.decodeIfPresent([Tombstone].self, forKey: .tombstones) ?? []
+            readFlags = try c.decodeIfPresent([FlagEntry].self, forKey: .readFlags) ?? []
+            favoriteFlags = try c.decodeIfPresent([FlagEntry].self, forKey: .favoriteFlags) ?? []
+            capacityExceeded = try c.decodeIfPresent(Bool.self, forKey: .capacityExceeded) ?? false
+        }
     }
 
     // MARK: - Push / Pull (v2 preferred, v1 fallback)
 
-    /// 推送本地快照到云端（v2）。若数据量超限，按策略淘汰后再试；仍超限则不写入。
+    /// 最近一次推送是否因容量被拒绝（设置页提示）
+    private static let capacityExceededKey = "harbor.sync.capacityExceeded"
+
+    static var lastPushRejectedForCapacity: Bool {
+        get { AppStorageEnvironment.defaults.bool(forKey: capacityExceededKey) }
+        set { AppStorageEnvironment.defaults.set(newValue, forKey: capacityExceededKey) }
+    }
+
+    /// 从 SyncMeta 构造推送用记录时间与墓碑
+    static func feedUpdatedAt(canonicalURL: String, fallback: Date = Date()) -> Date {
+        let meta = SyncMetaStore.load()
+        return meta.feeds[canonicalURL]?.updatedAt ?? fallback
+    }
+
+    static func snapshotTombstonesFromMeta() -> [Tombstone] {
+        SyncMetaStore.currentTombstones().map { t in
+            Tombstone(
+                id: UUID(uuidString: t.key) ?? UUID(),
+                kind: t.kind,
+                deletedAt: t.deletedAt,
+                deviceID: t.deviceID,
+                key: t.key
+            )
+        }
+    }
+
+    static func flagEntriesFromMeta() -> (read: [FlagEntry], favorite: [FlagEntry]) {
+        let meta = SyncMetaStore.load()
+        let read = meta.read.map { FlagEntry(link: $0.key, value: $0.value.value, updatedAt: $0.value.updatedAt) }
+        let fav = meta.favorite.map { FlagEntry(link: $0.key, value: $0.value.value, updatedAt: $0.value.updatedAt) }
+        return (read, fav)
+    }
+
+    /// 推送本地快照到云端（v2）。超限淘汰后仍超限则 **不写入** 并置 capacity 标志。
+    /// - Returns: 是否成功写入
+    @discardableResult
     static func pushV2(
         feeds: [RSSFeed],
         groups: [FeedGroup],
@@ -154,35 +280,63 @@ enum ICloudSyncService {
         favoriteLinks: Set<String>,
         collapsedGroupIDs: Set<UUID>,
         isUngroupedCollapsed: Bool,
-        tombstones: [Tombstone]
-    ) {
-        guard isEnabled else { return }
+        tombstones: [Tombstone]? = nil
+    ) -> Bool {
+        guard isEnabled else { return false }
         let now = Date()
-        let snap = SnapshotV2(
+        let meta = SyncMetaStore.load()
+        let feedRecords: [FeedRecordV2] = feeds.map { feed in
+            let key = AppStore.canonicalLink(feed.url)
+            let ts = meta.feeds[key]?.updatedAt ?? now
+            return FeedRecordV2(from: feed, updatedAt: ts, deleted: false)
+        }
+        let tombs = tombstones ?? snapshotTombstonesFromMeta()
+        let flags = flagEntriesFromMeta()
+        // 若 meta 无 flag，用集合回填为 true
+        var readFlags = flags.read
+        if readFlags.isEmpty {
+            readFlags = readLinks.map { FlagEntry(link: $0, value: true, updatedAt: now) }
+        }
+        var favFlags = flags.favorite
+        if favFlags.isEmpty {
+            favFlags = favoriteLinks.map { FlagEntry(link: $0, value: true, updatedAt: now) }
+        }
+        let trueReads = readFlags.filter(\.value).map(\.link)
+        let trueFavs = favFlags.filter(\.value).map(\.link)
+
+        var snap = SnapshotV2(
             updatedAt: now,
             deviceID: deviceID,
-            feeds: feeds.map { FeedRecordV2(from: $0, updatedAt: now) },
+            feeds: feedRecords,
             groups: groups,
             settingsData: settingsData,
-            readLinks: Array(readLinks.prefix(maxReadLinks)),
-            favoriteLinks: Array(favoriteLinks.prefix(maxFavoriteLinks)),
+            readLinks: Array(trueReads.prefix(maxReadLinks)),
+            favoriteLinks: Array(trueFavs.prefix(maxFavoriteLinks)),
             collapsedGroupIDs: Array(collapsedGroupIDs),
             isUngroupedCollapsed: isUngroupedCollapsed,
-            tombstones: tombstones
+            tombstones: tombs,
+            readFlags: readFlags,
+            favoriteFlags: favFlags
         )
-        guard let data = try? JSONEncoder().encode(snap) else { return }
-        let trimmed = trimSnapshot(snap, dataSize: data.count)
-        guard let finalData = try? JSONEncoder().encode(trimmed) else { return }
+        guard let data = try? JSONEncoder().encode(snap) else { return false }
+        snap = trimSnapshot(snap, dataSize: data.count)
+        guard let finalData = try? JSONEncoder().encode(snap) else { return false }
+        if finalData.count > maxSnapshotSize {
+            lastPushRejectedForCapacity = true
+            return false
+        }
         store.set(finalData, forKey: snapshotKeyV2)
+        // D4：只写 v2，不写 v1
         lastLocalPushAt = now
+        lastPushRejectedForCapacity = false
         store.synchronize()
+        return true
     }
 
     /// 拉取云端最新快照（优先 v2，回退 v1）
     static func pullIfNewerV2() -> SnapshotV2? {
         guard isEnabled else { return nil }
         store.synchronize()
-        // 优先读 v2
         if let data = store.data(forKey: snapshotKeyV2),
            let snap = try? JSONDecoder().decode(SnapshotV2.self, from: data) {
             if let local = lastLocalPushAt, snap.updatedAt <= local {
@@ -190,24 +344,12 @@ enum ICloudSyncService {
             }
             return snap
         }
-        // 回退 v1：解码后转为 v2（所有条目 deleted=false、updatedAt=快照时间）
         if let data = store.data(forKey: snapshotKeyV1),
            let v1 = try? JSONDecoder().decode(SnapshotV1.self, from: data) {
             if let local = lastLocalPushAt, v1.updatedAt <= local {
                 return nil
             }
-            return SnapshotV2(
-                updatedAt: v1.updatedAt,
-                deviceID: "",
-                feeds: v1.feeds.map { FeedRecordV2(from: $0.makeFeed(), updatedAt: v1.updatedAt) },
-                groups: v1.groups,
-                settingsData: v1.settingsData,
-                readLinks: v1.readLinks,
-                favoriteLinks: v1.favoriteLinks,
-                collapsedGroupIDs: v1.collapsedGroupIDs,
-                isUngroupedCollapsed: v1.isUngroupedCollapsed,
-                tombstones: []
-            )
+            return upgradeV1(v1)
         }
         return nil
     }
@@ -222,20 +364,26 @@ enum ICloudSyncService {
         }
         if let data = store.data(forKey: snapshotKeyV1),
            let v1 = try? JSONDecoder().decode(SnapshotV1.self, from: data) {
-            return SnapshotV2(
-                updatedAt: v1.updatedAt,
-                deviceID: "",
-                feeds: v1.feeds.map { FeedRecordV2(from: $0.makeFeed(), updatedAt: v1.updatedAt) },
-                groups: v1.groups,
-                settingsData: v1.settingsData,
-                readLinks: v1.readLinks,
-                favoriteLinks: v1.favoriteLinks,
-                collapsedGroupIDs: v1.collapsedGroupIDs,
-                isUngroupedCollapsed: v1.isUngroupedCollapsed,
-                tombstones: []
-            )
+            return upgradeV1(v1)
         }
         return nil
+    }
+
+    private static func upgradeV1(_ v1: SnapshotV1) -> SnapshotV2 {
+        SnapshotV2(
+            updatedAt: v1.updatedAt,
+            deviceID: "",
+            feeds: v1.feeds.map { FeedRecordV2(from: $0.makeFeed(), updatedAt: v1.updatedAt) },
+            groups: v1.groups,
+            settingsData: v1.settingsData,
+            readLinks: v1.readLinks,
+            favoriteLinks: v1.favoriteLinks,
+            collapsedGroupIDs: v1.collapsedGroupIDs,
+            isUngroupedCollapsed: v1.isUngroupedCollapsed,
+            tombstones: [],
+            readFlags: v1.readLinks.map { FlagEntry(link: $0, value: true, updatedAt: v1.updatedAt) },
+            favoriteFlags: v1.favoriteLinks.map { FlagEntry(link: $0, value: true, updatedAt: v1.updatedAt) }
+        )
     }
 
     static var cloudUpdatedAt: Date? {
@@ -251,101 +399,151 @@ enum ICloudSyncService {
     }
 
     static func startObserving(_ handler: @escaping () -> Void) -> NSObjectProtocol {
-        // 观察真实系统 KVS（测试环境为内存 KVS，不会收到系统通知，无副作用）
         let notifObject: Any? = (store as? SystemUbiquitousKeyValueStore)?.notificationObject
             ?? NSUbiquitousKeyValueStore.default
         return NotificationCenter.default.addObserver(
             forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
             object: notifObject,
             queue: .main
-        ) { _ in
+        ) { note in
+            if let reason = note.userInfo?[NSUbiquitousKeyValueStoreChangeReasonKey] as? Int {
+                if reason == NSUbiquitousKeyValueStoreQuotaViolationChange {
+                    lastPushRejectedForCapacity = true
+                }
+            }
             handler()
         }
     }
 
-    // MARK: - 纯函数合并（不依赖 NSUbiquitousKeyValueStore，无副作用）
+    static func stopObserving(_ token: NSObjectProtocol?) {
+        if let token {
+            NotificationCenter.default.removeObserver(token)
+        }
+    }
 
-    /// 合并本地与云端快照。规则：
-    /// - 新增订阅：保留双方各自独有条目
-    /// - 冲突：按 updatedAt 字段级 LWW
-    /// - 删除：仅通过 tombstones 传播
-    /// - 已读/收藏：仅做并集，不撤销
-    /// - 首次同步：本地有数据且云端空时上传本地；云端有数据时下载云端
+    // MARK: - 纯函数合并
+
+    /// 合并本地与云端快照（无 I/O）。幂等、交换律在同输入下成立。
     static func mergeSnapshots(
         local: SnapshotV2,
         remote: SnapshotV2,
         deviceID: String
     ) -> SnapshotV2 {
         let now = Date()
-
-        // 1) 清理过期 tombstones（超过保留期限）
         let cutoff = now.addingTimeInterval(-tombstoneRetentionDays)
-        let freshTombstones = remote.tombstones.filter { $0.deletedAt > cutoff }
-            + local.tombstones.filter { $0.deletedAt > cutoff }
 
-        // 2) 构建 feed 合并映射（按 url 规范化后合并，保留本机文章关联）
-        let localByURL = Dictionary(local.feeds.map { (AppStore.canonicalLink($0.url), $0) }, uniquingKeysWith: { a, _ in a })
-        let remoteByURL = Dictionary(remote.feeds.map { (AppStore.canonicalLink($0.url), $0) }, uniquingKeysWith: { a, _ in a })
+        // 墓碑按 key 去重，保留较新 deletedAt
+        var tombByKey: [String: Tombstone] = [:]
+        for t in local.tombstones + remote.tombstones {
+            guard t.deletedAt > cutoff else { continue }
+            let k = t.key ?? t.id.uuidString
+            if let old = tombByKey[k] {
+                if t.deletedAt > old.deletedAt { tombByKey[k] = t }
+            } else {
+                tombByKey[k] = t
+            }
+        }
+
+        let localByURL = Dictionary(local.feeds.map { (AppStore.canonicalLink($0.url), $0) }, uniquingKeysWith: { a, b in
+            a.updatedAt >= b.updatedAt ? a : b
+        })
+        let remoteByURL = Dictionary(remote.feeds.map { (AppStore.canonicalLink($0.url), $0) }, uniquingKeysWith: { a, b in
+            a.updatedAt >= b.updatedAt ? a : b
+        })
 
         var mergedFeeds: [FeedRecordV2] = []
-        var processedURLs = Set<String>()
-
-        // 处理本地独有条目
-        for (url, localRec) in localByURL {
-            processedURLs.insert(url)
-            if let remoteRec = remoteByURL[url] {
-                // 双方都有：按 updatedAt LWW，但保留本机文章列表
-                let winner = localRec.updatedAt >= remoteRec.updatedAt ? localRec : remoteRec
-                mergedFeeds.append(winner)
-            } else {
-                // 本地独有：保留
-                mergedFeeds.append(localRec)
+        var urls = Set(localByURL.keys).union(remoteByURL.keys)
+        for url in urls.sorted() {
+            let l = localByURL[url]
+            let r = remoteByURL[url]
+            if let tomb = tombByKey[url], tomb.kind == "feed" {
+                // 墓碑优先（D6）；若实体 updatedAt 更新于 deletedAt 则视为重加
+                let entityAt = max(l?.updatedAt ?? .distantPast, r?.updatedAt ?? .distantPast)
+                if entityAt > tomb.deletedAt {
+                    // 重新添加：保留较新元数据
+                    if let l, let r {
+                        mergedFeeds.append(l.updatedAt >= r.updatedAt ? l : r)
+                    } else if let l {
+                        mergedFeeds.append(l)
+                    } else if let r {
+                        mergedFeeds.append(r)
+                    }
+                } else {
+                    var dead = (l ?? r)!
+                    dead.deleted = true
+                    dead.updatedAt = tomb.deletedAt
+                    mergedFeeds.append(dead)
+                }
+                continue
+            }
+            if let l, let r {
+                mergedFeeds.append(l.updatedAt >= r.updatedAt ? l : r)
+            } else if let l {
+                mergedFeeds.append(l)
+            } else if let r {
+                mergedFeeds.append(r)
             }
         }
+        mergedFeeds.sort { $0.sortOrder < $1.sortOrder || ($0.sortOrder == $1.sortOrder && $0.url < $1.url) }
 
-        // 处理云端独有条目
-        for (url, remoteRec) in remoteByURL where !processedURLs.contains(url) {
-            mergedFeeds.append(remoteRec)
-        }
-
-        // 3) 应用 tombstones：标记 deleted
-        let tombstoneIDs = Set(freshTombstones.map { $0.id })
-        mergedFeeds = mergedFeeds.map { rec in
-            var r = rec
-            if tombstoneIDs.contains(rec.id) {
-                r.deleted = true
+        // 分组：按 id 合并，同名两端都保留（D2）
+        var groupMap: [UUID: FeedGroup] = Dictionary(uniqueKeysWithValues: local.groups.map { ($0.id, $0) })
+        for g in remote.groups {
+            if groupMap[g.id] == nil {
+                groupMap[g.id] = g
+            } else if let tomb = tombByKey[g.id.uuidString], tomb.kind == "group", tomb.deletedAt >= (groupMap[g.id].map { _ in Date.distantPast } ?? .distantPast) {
+                groupMap.removeValue(forKey: g.id)
             }
-            return r
         }
+        for t in tombByKey.values where t.kind == "group" {
+            if let id = UUID(uuidString: t.key ?? t.id.uuidString) {
+                groupMap.removeValue(forKey: id)
+            }
+        }
+        let mergedGroups = groupMap.values.sorted { $0.sortOrder < $1.sortOrder || ($0.sortOrder == $1.sortOrder && $0.name < $1.name) }
 
-        // 4) 分组：取 updatedAt 较新者（此处简化为云端覆盖本地，因分组较少冲突）
-        let mergedGroups = remote.groups.isEmpty ? local.groups : remote.groups
+        // 已读 / 收藏：Flag LWW，相等偏 true（D3）
+        func mergeFlags(local: [FlagEntry], remote: [FlagEntry], legacyTrue: [String]) -> [FlagEntry] {
+            var map: [String: FlagEntry] = [:]
+            for link in legacyTrue {
+                map[link] = FlagEntry(link: link, value: true, updatedAt: .distantPast)
+            }
+            for e in local + remote {
+                let key = AppStore.canonicalLink(e.link)
+                guard !key.isEmpty else { continue }
+                if let old = map[key] {
+                    if e.updatedAt > old.updatedAt {
+                        map[key] = FlagEntry(link: key, value: e.value, updatedAt: e.updatedAt)
+                    } else if e.updatedAt == old.updatedAt {
+                        map[key] = FlagEntry(link: key, value: old.value || e.value, updatedAt: e.updatedAt)
+                    }
+                } else {
+                    map[key] = FlagEntry(link: key, value: e.value, updatedAt: e.updatedAt)
+                }
+            }
+            return Array(map.values)
+        }
+        let mergedReadFlags = mergeFlags(local: local.readFlags, remote: remote.readFlags, legacyTrue: local.readLinks + remote.readLinks)
+        let mergedFavFlags = mergeFlags(local: local.favoriteFlags, remote: remote.favoriteFlags, legacyTrue: local.favoriteLinks + remote.favoriteLinks)
 
-        // 5) 已读/收藏：仅做并集
-        let mergedReadLinks = Array(Set(local.readLinks).union(Set(remote.readLinks)).prefix(maxReadLinks))
-        let mergedFavoriteLinks = Array(Set(local.favoriteLinks).union(Set(remote.favoriteLinks)).prefix(maxFavoriteLinks))
+        let mergedSettings = remote.settingsData ?? local.settingsData
+        let mergedCollapsed = remote.collapsedGroupIDs.isEmpty ? local.collapsedGroupIDs : remote.collapsedGroupIDs
+        let mergedUngrouped = remote.updatedAt >= local.updatedAt ? remote.isUngroupedCollapsed : local.isUngroupedCollapsed
 
-        // 6) 设置：云端胜出
-        let mergedSettingsData = remote.settingsData ?? local.settingsData
-
-        // 7) 折叠状态：取较新者
-        let mergedCollapsedGroupIDs = remote.collapsedGroupIDs.isEmpty ? local.collapsedGroupIDs : remote.collapsedGroupIDs
-        let mergedIsUngroupedCollapsed = remote.isUngroupedCollapsed
-
-        // 8) 容量控制：若超过上限，按策略淘汰
         let result = SnapshotV2(
-            updatedAt: now,
+            updatedAt: max(local.updatedAt, remote.updatedAt, now),
             deviceID: deviceID,
             feeds: mergedFeeds,
             groups: mergedGroups,
-            settingsData: mergedSettingsData,
-            readLinks: mergedReadLinks,
-            favoriteLinks: mergedFavoriteLinks,
-            collapsedGroupIDs: mergedCollapsedGroupIDs,
-            isUngroupedCollapsed: mergedIsUngroupedCollapsed,
-            tombstones: freshTombstones
+            settingsData: mergedSettings,
+            readLinks: mergedReadFlags.filter(\.value).map(\.link),
+            favoriteLinks: mergedFavFlags.filter(\.value).map(\.link),
+            collapsedGroupIDs: mergedCollapsed,
+            isUngroupedCollapsed: mergedUngrouped,
+            tombstones: Array(tombByKey.values),
+            readFlags: mergedReadFlags,
+            favoriteFlags: mergedFavFlags
         )
-
         let encoded = (try? JSONEncoder().encode(result)) ?? Data()
         return trimSnapshot(result, dataSize: encoded.count)
     }
@@ -364,16 +562,16 @@ enum ICloudSyncService {
             result.tombstones = Array(result.tombstones.sorted { $0.deletedAt > $1.deletedAt }.prefix(1000))
         }
 
-        // 2) 压缩 readLinks / favoriteLinks
-        result.readLinks = Array(result.readLinks.prefix(maxReadLinks))
-        result.favoriteLinks = Array(result.favoriteLinks.prefix(maxFavoriteLinks))
+        // 2) 压缩 flags：按 updatedAt 新→旧保留
+        result.readFlags = Array(result.readFlags.sorted { $0.updatedAt > $1.updatedAt }.prefix(maxReadLinks))
+        result.favoriteFlags = Array(result.favoriteFlags.sorted { $0.updatedAt > $1.updatedAt }.prefix(maxFavoriteLinks))
+        result.readLinks = result.readFlags.filter(\.value).map(\.link)
+        result.favoriteLinks = result.favoriteFlags.filter(\.value).map(\.link)
 
-        // 3) 压缩 feeds：按 updatedAt 从旧到新，保留最近 maxUploadFeeds 个
+        // 3) 压缩 feeds：按 updatedAt 保留最近 maxUploadFeeds
         if result.feeds.count > maxUploadFeeds {
             result.feeds = Array(result.feeds.sorted { $0.updatedAt > $1.updatedAt }.prefix(maxUploadFeeds))
         }
-
-        // 4) 缩减后复查大小（若仍超限且无更多可淘汰项，返回已处理结果，由调用方决定是否拒绝 push）
         return result
     }
 

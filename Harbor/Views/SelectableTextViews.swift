@@ -68,7 +68,14 @@ struct SelectableParagraphView: UIViewRepresentable {
         context.coordinator.onOpenURL = onOpenURL
         // 内容未变则跳过整段属性重建；滚动时父视图刷新不应触碰 UITextView
         let mark = contentMark
-        guard uiView.accessibilityValue != mark else { return }
+        guard context.coordinator.cachedMark != mark else {
+            // 主题/链接色仍可能变：同步 linkTextAttributes
+            uiView.linkTextAttributes = [
+                .foregroundColor: UIColor(readingTheme.accent),
+                .underlineStyle: NSUnderlineStyle.single.rawValue
+            ]
+            return
+        }
         apply(to: uiView, coordinator: context.coordinator, mark: mark)
         uiView.invalidateIntrinsicContentSize()
     }
@@ -105,7 +112,13 @@ struct SelectableParagraphView: UIViewRepresentable {
 
     private func apply(to tv: UITextView, coordinator: Coordinator, mark: String? = nil) {
         let resolvedMark = mark ?? contentMark
-        if tv.accessibilityValue == resolvedMark { return }
+        if coordinator.cachedMark == resolvedMark {
+            tv.linkTextAttributes = [
+                .foregroundColor: UIColor(readingTheme.accent),
+                .underlineStyle: NSUnderlineStyle.single.rawValue
+            ]
+            return
+        }
 
         let ns = NSAttributedString(attributed)
         let mutable = NSMutableAttributedString(attributedString: ns)
@@ -202,7 +215,12 @@ struct SelectableParagraphView: UIViewRepresentable {
             }
         }
         tv.attributedText = mutable
-        tv.accessibilityValue = resolvedMark
+        coordinator.cachedMark = resolvedMark
+        // 不写 accessibilityValue，避免 VoiceOver 读出缓存标记
+        tv.linkTextAttributes = [
+            .foregroundColor: UIColor(readingTheme.accent),
+            .underlineStyle: NSUnderlineStyle.single.rawValue
+        ]
         coordinator.cachedHeight = nil
         coordinator.cachedWidth = -1
         coordinator.cachedMark = resolvedMark
