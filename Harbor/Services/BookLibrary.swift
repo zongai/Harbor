@@ -77,15 +77,13 @@ final class BookLibrary {
         try FileManager.default.copyItem(at: sourceURL, to: destEPUB)
 
         do {
-            let parseResult = try await Task.detached(priority: .userInitiated) {
-                try EPUBParser.parse(epubURL: destEPUB, bookID: bookID)
-            }.value
-
+            // 解析与解压均在后台线程，避免主线程卡顿 / 大包占用
             let extractDir = dir.appendingPathComponent("extracted", isDirectory: true)
-            let entries = try await Task.detached(priority: .userInitiated) {
-                try MinimalZip.entries(from: destEPUB)
+            let parseResult = try await Task.detached(priority: .userInitiated) {
+                let result = try EPUBParser.parse(epubURL: destEPUB, bookID: bookID)
+                try MinimalZip.extract(from: destEPUB, to: extractDir)
+                return result
             }.value
-            try MinimalZip.extract(entries: entries, to: extractDir)
 
             var book = parseResult.book
             if let cover = parseResult.coverData, let name = book.coverFileName {

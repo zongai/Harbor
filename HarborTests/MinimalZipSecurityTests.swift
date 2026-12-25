@@ -518,8 +518,9 @@ final class MinimalZipSecurityTests: XCTestCase {
     func testZip64Rejected() throws {
         let payload = Data("x".utf8)
         var zip = Self.makeStoreZip(entries: [("real.txt", payload)])
+        // F02：按字段判定 ZIP64（大小 0xFFFFFFFF），不再用 versionNeeded/versionMadeBy
         let forgedCentral = Self.makeCentralDirectory(entries: [
-            (name: "real.txt", localHeaderOffset: 0, compSize: payload.count, uncompSize: payload.count, method: 0, versionNeeded: 45, generalFlag: 0)
+            (name: "real.txt", localHeaderOffset: 0, compSize: 0xFFFF_FFFF, uncompSize: 0xFFFF_FFFF, method: 0, versionNeeded: 20, generalFlag: 0)
         ])
         zip.append(forgedCentral)
         let url = try Self.writeZipToTemp("zip64.zip", data: zip)
@@ -569,4 +570,154 @@ private extension UInt32 {
     var littleEndianBytes: [UInt8] {
         [UInt8(self & 0xFF), UInt8((self >> 8) & 0xFF), UInt8((self >> 16) & 0xFF), UInt8((self >> 24) & 0xFF)]
     }
+
+
+    // MARK: - F02：versionMadeBy 高字节为 OS（Info-ZIP = 798）不得误判 ZIP64
+
+    /// versionMadeBy = 798（0x031E，Unix + 3.0）且带 data descriptor 的包应能解开
+    func testInfoZIPVersionMadeBy798WithDataDescriptorExtracts() throws {
+        let payload = Data("hello-infozip".utf8)
+        // 手工构造：本地头 + 数据 + data descriptor + 中央目录 + EOCD
+        // versionMadeBy = 798，versionNeeded = 20，general flag bit3 = data descriptor
+        var out = Data()
+        let name = "a.txt".data(using: .utf8)!
+
+        // Local file header
+        out.append(contentsOf: [0x50, 0x4B, 0x03, 0x04])
+        out.append(contentsOf: UInt16(20).littleEndianBytes) // version needed
+        out.append(contentsOf: UInt16(0x0008).littleEndianBytes) // gp flag: data descriptor
+        out.append(contentsOf: UInt16(0).littleEndianBytes) // store
+        out.append(contentsOf: [0, 0, 0, 0]) // time
+        out.append(contentsOf: [0, 0, 0, 0]) // date
+        out.append(contentsOf: [0, 0, 0, 0]) // crc (descriptor)
+        out.append(contentsOf: [0, 0, 0, 0]) // comp size 0 in local when descriptor
+        out.append(contentsOf: [0, 0, 0, 0]) // uncomp size 0
+        out.append(contentsOf: UInt16(name.count).littleEndianBytes)
+        out.append(contentsOf: UInt16(0).littleEndianBytes) // extra
+        out.append(name)
+        let dataOffset = out.count
+        out.append(payload)
+        // data descriptor: crc + comp + uncomp
+        out.append(contentsOf: [0, 0, 0, 0]) // crc
+        out.append(contentsOf: UInt32(payload.count).littleEndianBytes)
+        out.append(contentsOf: UInt32(payload.count).littleEndianBytes)
+
+        let centralOffset = out.count
+        // Central directory header
+        out.append(contentsOf: [0x50, 0x4B, 0x01, 0x02])
+        out.append(contentsOf: UInt16(798).littleEndianBytes) // version made by (Info-ZIP Unix)
+        out.append(contentsOf: UInt16(20).littleEndianBytes) // version needed
+        out.append(contentsOf: UInt16(0x0008).littleEndianBytes) // gp flag
+        out.append(contentsOf: UInt16(0).littleEndianBytes) // method store
+        out.append(contentsOf: [0, 0, 0, 0, 0, 0, 0, 0]) // time/date
+        out.append(contentsOf: [0, 0, 0, 0]) // crc
+        out.append(contentsOf: UInt32(payload.count).littleEndianBytes)
+        out.append(contentsOf: UInt32(payload.count).littleEndianBytes)
+        out.append(contentsOf: UInt16(name.count).littleEndianBytes)
+        out.append(contentsOf: UInt16(0).littleEndianBytes) // extra
+        out.append(contentsOf: UInt16(0).littleEndianBytes) // comment
+        out.append(contentsOf: UInt16(0).littleEndianBytes) // disk start
+        out.append(contentsOf: UInt16(0).littleEndianBytes) // int attr
+        out.append(contentsOf: UInt32(0).littleEndianBytes) // ext attr
+        out.append(contentsOf: UInt32(0).littleEndianBytes) // local header offset
+        out.append(name)
+
+        let centralSize = out.count - centralOffset
+        // EOCD
+        out.append(contentsOf: [0x50, 0x4B, 0x05, 0x06])
+        out.append(contentsOf: [0, 0, 0, 0]) // disks
+        out.append(contentsOf: UInt16(1).littleEndianBytes) // entries on disk
+        out.append(contentsOf: UInt16(1).littleEndianBytes) // total entries
+        out.append(contentsOf: UInt32(centralSize).littleEndianBytes)
+        out.append(contentsOf: UInt32(centralOffset).littleEndianBytes)
+        out.append(contentsOf: UInt16(0).littleEndianBytes) // comment
+
+        let entries = try MinimalZip.entries(from: out)
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertEqual(entries[0].name, "a.txt")
+        XCTAssertEqual(entries[0].data, payload)
+        _ = dataOffset
+    }
+
+    /// 0 字节 store 条目合法
+    func testZeroByteStoreEntryAllowed() throws {
+        let zip = Self.makeCentralDirectoryZip(entries: [("empty.txt", Data())])
+        let entries = try MinimalZip.entries(from: zip)
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertEqual(entries[0].data.count, 0)
+    }
+
+    /// 中央目录错误（非法签名）不得回退到本地头
+    func testCorruptCentralDirectoryDoesNotFallback() throws {
+        // 合法 EOCD 指向损坏的中央目录
+        var out = Data()
+        // minimal local header for "x" so local fallback would otherwise succeed
+        let name = "x".data(using: .utf8)!
+        out.append(contentsOf: [0x50, 0x4B, 0x03, 0x04])
+        out.append(contentsOf: [20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        out.append(contentsOf: UInt32(1).littleEndianBytes)
+        out.append(contentsOf: UInt32(1).littleEndianBytes)
+        out.append(contentsOf: UInt16(1).littleEndianBytes)
+        out.append(contentsOf: UInt16(0).littleEndianBytes)
+        out.append(name)
+        out.append(0x41)
+
+        let centralOffset = out.count
+        // 坏中央目录：错误签名
+        out.append(contentsOf: [0x00, 0x00, 0x00, 0x00])
+        out.append(Data(count: 42))
+
+        let centralSize = out.count - centralOffset
+        out.append(contentsOf: [0x50, 0x4B, 0x05, 0x06])
+        out.append(contentsOf: [0, 0, 0, 0])
+        out.append(contentsOf: UInt16(1).littleEndianBytes)
+        out.append(contentsOf: UInt16(1).littleEndianBytes)
+        out.append(contentsOf: UInt32(centralSize).littleEndianBytes)
+        out.append(contentsOf: UInt32(centralOffset).littleEndianBytes)
+        out.append(contentsOf: UInt16(0).littleEndianBytes)
+
+        XCTAssertThrowsError(try MinimalZip.entries(from: out))
+    }
+
+    /// extract(from:to:) 失败时清理目标目录
+    func testExtractCleansDirectoryOnFailure() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("zip-fail-\(UUID().uuidString)")
+        // 声明超限的 store 条目
+        let bigSize = MinimalZip.maxEntryUncompressedSize + 1
+        var out = Data()
+        let name = "big.bin".data(using: .utf8)!
+        // 只写中央目录声明，不真正写入 bigSize 数据 — 中央目录预检应在读数据前失败
+        out.append(contentsOf: [0x50, 0x4B, 0x03, 0x04])
+        out.append(contentsOf: [20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        out.append(contentsOf: UInt32(0).littleEndianBytes)
+        out.append(contentsOf: UInt32(0).littleEndianBytes)
+        out.append(contentsOf: UInt16(name.count).littleEndianBytes)
+        out.append(contentsOf: UInt16(0).littleEndianBytes)
+        out.append(name)
+        let centralOffset = out.count
+        out.append(contentsOf: [0x50, 0x4B, 0x01, 0x02])
+        out.append(contentsOf: UInt16(20).littleEndianBytes) // made by
+        out.append(contentsOf: UInt16(20).littleEndianBytes)
+        out.append(contentsOf: [0, 0, 0, 0]) // flag method
+        out.append(contentsOf: [0, 0, 0, 0, 0, 0, 0, 0])
+        out.append(contentsOf: [0, 0, 0, 0])
+        out.append(contentsOf: UInt32(bigSize).littleEndianBytes) // comp
+        out.append(contentsOf: UInt32(bigSize).littleEndianBytes) // uncomp — 超限
+        out.append(contentsOf: UInt16(name.count).littleEndianBytes)
+        out.append(contentsOf: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        out.append(contentsOf: UInt32(0).littleEndianBytes)
+        out.append(name)
+        let centralSize = out.count - centralOffset
+        out.append(contentsOf: [0x50, 0x4B, 0x05, 0x06])
+        out.append(contentsOf: [0, 0, 0, 0])
+        out.append(contentsOf: UInt16(1).littleEndianBytes)
+        out.append(contentsOf: UInt16(1).littleEndianBytes)
+        out.append(contentsOf: UInt32(centralSize).littleEndianBytes)
+        out.append(contentsOf: UInt32(centralOffset).littleEndianBytes)
+        out.append(contentsOf: UInt16(0).littleEndianBytes)
+
+        XCTAssertThrowsError(try MinimalZip.extract(from: out, to: dir))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path), "失败后目标目录应被删除")
+    }
+
 }
