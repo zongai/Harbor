@@ -204,68 +204,33 @@ class AppStore: AIService.Runtime {
 
     /// 启用前缀且列表为空时写入内置默认；若已有列表但缺解锁 API 则补上
     func ensureFullContentURLPrefixesSeeded() {
-        if settings.fullContentURLPrefixes.isEmpty {
-            let legacy = settings.fullContentURLPrefix.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !legacy.isEmpty {
-                settings.fullContentURLPrefixes = [
-                    FullContentURLPrefixEntry(prefix: legacy, mode: .append, isEnabled: true)
-                ]
-            } else {
-                settings.fullContentURLPrefixes = FullContentURLPrefixEntry.builtInDefaults
-            }
-        }
-        // 已有列表：若无解锁 API，插入默认 freedium unlock
-        if let unlockDefault = FullContentURLPrefixEntry.builtInDefaults.first(where: { $0.mode == .unlockAPI }),
-           !settings.fullContentURLPrefixes.contains(where: {
-               $0.mode == .unlockAPI
-                   || $0.prefix.trimmingCharacters(in: .whitespacesAndNewlines)
-                       .localizedCaseInsensitiveContains("freedium/v1/unlock")
-           }) {
-            settings.fullContentURLPrefixes.insert(unlockDefault, at: 0)
-        }
-        syncLegacyFullContentURLPrefix()
+        contentPolicyCoordinator.ensureFullContentURLPrefixesSeeded()
     }
 
     func syncLegacyFullContentURLPrefix() {
-        if let first = settings.fullContentURLPrefixes.first(where: {
-            $0.isEnabled && !$0.prefix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }) {
-            settings.fullContentURLPrefix = first.prefix
-        } else if let first = settings.fullContentURLPrefixes.first {
-            settings.fullContentURLPrefix = first.prefix
-        }
+        contentPolicyCoordinator.syncLegacyFullContentURLPrefix()
     }
 
     func addFullContentURLPrefix(_ entry: FullContentURLPrefixEntry = FullContentURLPrefixEntry(prefix: "https://")) {
-        settings.fullContentURLPrefixes.append(entry)
-        syncLegacyFullContentURLPrefix()
-        persistSettings()
+        contentPolicyCoordinator.addFullContentURLPrefix(entry)
     }
 
     func updateFullContentURLPrefix(_ entry: FullContentURLPrefixEntry) {
-        guard let i = settings.fullContentURLPrefixes.firstIndex(where: { $0.id == entry.id }) else { return }
-        settings.fullContentURLPrefixes[i] = entry
-        syncLegacyFullContentURLPrefix()
-        persistSettings()
+        contentPolicyCoordinator.updateFullContentURLPrefix(entry)
     }
 
     func removeFullContentURLPrefix(id: UUID) {
-        settings.fullContentURLPrefixes.removeAll { $0.id == id }
-        syncLegacyFullContentURLPrefix()
-        persistSettings()
+        contentPolicyCoordinator.removeFullContentURLPrefix(id: id)
     }
 
     func moveFullContentURLPrefix(from source: IndexSet, to destination: Int) {
-        settings.fullContentURLPrefixes.move(fromOffsets: source, toOffset: destination)
-        syncLegacyFullContentURLPrefix()
-        persistSettings()
+        contentPolicyCoordinator.moveFullContentURLPrefix(from: source, to: destination)
     }
 
     func resetFullContentURLPrefixesToDefaults() {
-        settings.fullContentURLPrefixes = FullContentURLPrefixEntry.builtInDefaults
-        syncLegacyFullContentURLPrefix()
-        persistSettings()
+        contentPolicyCoordinator.resetFullContentURLPrefixesToDefaults()
     }
+
 
     /// 全文抓取：主 UA 过短或失败时用 Googlebot 再试（默认关）
     var googlebotFullContentFallbackEnabled: Bool {
@@ -536,6 +501,8 @@ class AppStore: AIService.Runtime {
     private(set) var aiGenerationCoordinator: AIGenerationCoordinator!
     /// 翻译管线（引擎链执行 / 批量 / 长文）
     private(set) var translationPipelineCoordinator: TranslationPipelineCoordinator!
+    /// 内容策略（全文前缀 / 黑名单）
+    private(set) var contentPolicyCoordinator: ContentPolicyCoordinator!
 
     /// 已读链接集（转发给 articleStateCoordinator）
     var readArticleLinks: Set<String> {
@@ -572,6 +539,7 @@ class AppStore: AIService.Runtime {
         settingsIOCoordinator = SettingsIOCoordinator(store: self)
         aiGenerationCoordinator = AIGenerationCoordinator(store: self)
         translationPipelineCoordinator = TranslationPipelineCoordinator(store: self)
+        contentPolicyCoordinator = ContentPolicyCoordinator(store: self)
 
         loadFromStorage()
 
@@ -1186,77 +1154,26 @@ class AppStore: AIService.Runtime {
     }
 
     func containsBlacklistedTerm(_ text: String) -> Bool {
-        let haystack = text.lowercased()
-        for raw in aiBlacklistTerms {
-            let term = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !term.isEmpty else { continue }
-            if haystack.contains(term.lowercased()) { return true }
-        }
-        return false
+        contentPolicyCoordinator.containsBlacklistedTerm(text)
     }
 
     func matchesArticleBlacklist(_ article: Article) -> Bool {
-        !(articleBlacklistMatchedTerms(article).isEmpty)
+        contentPolicyCoordinator.matchesArticleBlacklist(article)
     }
 
     func articleBlacklistMatchedTerms(_ article: Article) -> [String] {
-        guard !articleBlacklistTerms.isEmpty else { return [] }
-        let haystack = (article.title + "\n" + article.summary).lowercased()
-        var hits: [String] = []
-        for raw in articleBlacklistTerms {
-            let term = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !term.isEmpty else { continue }
-            if haystack.contains(term.lowercased()) { hits.append(term) }
-        }
-        return hits
+        contentPolicyCoordinator.articleBlacklistMatchedTerms(article)
     }
 
     func articleBlacklistReason(for article: Article) -> String? {
-        let hits = articleBlacklistMatchedTerms(article)
-        guard !hits.isEmpty else { return nil }
-        // 用「」标出关键词，避免 $ 等符号被当成装饰
-        let quoted = hits.prefix(4).map { "「\($0)」" }.joined(separator: "、")
-        var s = "黑名单命中" + quoted
-        if article.isRead {
-            s += " · 已自动标已读"
-        }
-        return s
+        contentPolicyCoordinator.articleBlacklistReason(for: article)
     }
 
-    /// 将命中文章黑名单的条目标为已读
-    /// 将命中文章黑名单的条目标为已读（不写 readArticleLinks 以外的额外逻辑）
     @discardableResult
     func applyArticleBlacklist(in feedID: UUID? = nil) -> Int {
-        var marked = 0
-        let indices: [Int]
-        if let feedID, let idx = feeds.firstIndex(where: { $0.id == feedID }) {
-            indices = [idx]
-        } else {
-            indices = Array(feeds.indices)
-        }
-        for i in indices {
-            var feed = feeds[i]
-            var changed = false
-            for j in feed.articles.indices {
-                guard !feed.articles[j].isRead else { continue }
-                guard matchesArticleBlacklist(feed.articles[j]) else { continue }
-                feed.articles[j].isRead = true
-                let key = Self.canonicalLink(feed.articles[j].link)
-                if !key.isEmpty { readArticleLinks.insert(key) }
-                marked += 1
-                changed = true
-            }
-            if changed {
-                feed.unreadCount = feed.articles.filter { !$0.isRead }.count
-                feeds[i] = feed
-            }
-        }
-        if marked > 0 {
-            articleStateCoordinator.persistReadLinks()
-            saveToStorage()
-        }
-        return marked
+        contentPolicyCoordinator.applyArticleBlacklist(in: feedID)
     }
+
 
     func resolveAIProvider(preferredID: UUID?, forText text: String) -> AIProvider? {
         aiGenerationCoordinator.resolveAIProvider(preferredID: preferredID, forText: text)
@@ -1337,41 +1254,8 @@ class AppStore: AIService.Runtime {
     }
 
 
-    private func loadMultiKeys(multiKey: String, legacyKey: String) -> [String] {
-        if let raw = Keychain.load(key: multiKey), !raw.isEmpty,
-           let data = raw.data(using: .utf8),
-           let arr = try? JSONDecoder().decode([String].self, from: data) {
-            return arr.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        }
-        let legacy = (Keychain.load(key: legacyKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return legacy.isEmpty ? [] : [legacy]
-    }
+    // loadMultiKeys/saveMultiKeys 已迁至 APIKeyCoordinator
 
-    private func saveMultiKeys(_ keys: [String], multiKey: String, legacyKey: String) {
-        var seen = Set<String>()
-        let cleaned = keys
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .filter { seen.insert($0).inserted }
-        if cleaned.isEmpty {
-            Keychain.delete(key: multiKey)
-            Keychain.delete(key: legacyKey)
-            return
-        }
-        guard let data = try? JSONEncoder().encode(cleaned),
-              let raw = String(data: data, encoding: .utf8) else {
-            Keychain.save(key: legacyKey, value: cleaned.joined(separator: "\n"))
-            return
-        }
-        Keychain.save(key: multiKey, value: raw)
-        Keychain.save(key: legacyKey, value: cleaned[0])
-        if loadMultiKeys(multiKey: multiKey, legacyKey: legacyKey) != cleaned {
-            Keychain.delete(key: multiKey)
-            Keychain.delete(key: legacyKey)
-            Keychain.save(key: multiKey, value: raw)
-            Keychain.save(key: legacyKey, value: cleaned[0])
-        }
-    }
 
     /// 最近一次成功翻译使用的引擎（供阅读页展示）
     var lastUsedTranslationEngine: TranslationEngine?
