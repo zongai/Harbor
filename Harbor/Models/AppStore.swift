@@ -420,10 +420,16 @@ class AppStore: AIService.Runtime {
 
     var errorMessage: String?
 
-    /// AI 对话历史（本地持久化）— 会话数据，非偏好配置
-    var chatConversations: [ChatConversation] = []
-    /// 当前打开的对话
-    var activeChatID: UUID?
+    /// AI 对话历史（转发给 AIChatCoordinator，协调器为唯一所有者）
+    var chatConversations: [ChatConversation] {
+        get { aiChatCoordinator.conversations }
+        set { aiChatCoordinator.conversations = newValue }
+    }
+    /// 当前打开的对话（转发给 AIChatCoordinator）
+    var activeChatID: UUID? {
+        get { aiChatCoordinator.activeID }
+        set { aiChatCoordinator.activeID = newValue }
+    }
 
     static let defaultTranslationPrompt = """
 你是专业译者。将下面内容翻译成{{lang}}。
@@ -4036,7 +4042,7 @@ class AppStore: AIService.Runtime {
         articleStateCoordinator.persistReadLinks()
         articleStateCoordinator.persistFavoriteLinks()
         SettingsRepository.save(makePersistedSettings())
-        OfflineCache.saveChatConversations(chatConversations)
+        aiChatCoordinator.persist()
         scheduleICloudPush(kind: .catalog)
     }
 
@@ -4058,9 +4064,7 @@ class AppStore: AIService.Runtime {
         articleStateCoordinator.applyFlagLinksToFeeds()
         articleStateCoordinator.rebuildArticleIndex()
         applyPersistedSettings(SettingsRepository.load())
-        if let loaded = OfflineCache.loadChatConversations() {
-            chatConversations = loaded.sorted { $0.updatedAt > $1.updatedAt }
-        }
+        aiChatCoordinator.loadFromStorage()
         // 启动后剥离已落盘的大正文，降低常驻内存；并纠正无缓存的误标全文
         cacheMaintenanceCoordinator.evacuateAllHeavyBodiesInMemory()
         cacheMaintenanceCoordinator.recoverOrphanFullContentFlags()

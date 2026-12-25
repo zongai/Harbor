@@ -37,6 +37,8 @@ struct ArticleReaderView: View {
     @State private var displayProgress: Double = 0
     /// 横向滑动表格时为 true，避免误触发左右换篇
     @State private var suppressArticleSwipe = false
+    /// 排版设置底部 sheet
+    @State private var showFormatSheet = false
 
     /// 与当前阅读主题一致的状态栏/导航栏配色，保证时间与信号图标清晰可见
     private var readerStatusBarScheme: ColorScheme {
@@ -274,8 +276,38 @@ struct ArticleReaderView: View {
                 )
                 .padding(.horizontal, AppLayout.readingHorizontalPadding)
                 .padding(.top, AppSpacing.xl)
-                .padding(.bottom, 72)
+                .padding(.bottom, 24)
                 .readingColumn()
+
+                // 文末「下一篇」：有下一篇时显示，复用 goNextArticle
+                if let idx = currentIndex, idx + 1 < feedArticles.count {
+                    Button {
+                        goNextArticle()
+                    } label: {
+                        HStack(spacing: AppSpacing.sm) {
+                            Text("下一篇")
+                                .font(AppTypography.label())
+                                .foregroundStyle(theme.accent)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(theme.accent)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, AppSpacing.md)
+                        .background(
+                            RoundedRectangle(cornerRadius: AppRadius.md, style: .continuous)
+                                .fill(theme.surface.opacity(0.6))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, AppLayout.readingHorizontalPadding)
+                    .padding(.bottom, 72)
+                    .accessibilityLabel("下一篇文章")
+                    .accessibilityHint("跳转到当前列表中的下一篇")
+                    .readingColumn()
+                } else {
+                    Color.clear.frame(height: 48)
+                }
             }
             // 整页内容随文章 id 重建，避免沿用上一篇的 contentOffset
             .id(activeID)
@@ -373,14 +405,16 @@ struct ArticleReaderView: View {
             // 仅遮罩/进度参与 chrome 动画
             .animation(AppMotion.optional(AppMotion.chrome, reduceMotion: reduceMotion), value: showChrome)
         }
-        // 换篇：明显水平滑动；表格横向滚动时 suppressArticleSwipe 为 true 则忽略
+        // 换篇：明显水平滑动；避开左右边缘系统返回手势；表格横向滚动时忽略
         .simultaneousGesture(
             DragGesture(minimumDistance: 80)
                 .onEnded { value in
                     guard !suppressArticleSwipe else { return }
+                    // 避开屏幕左右边缘（系统返回/全屏手势区约 20–24pt）
+                    let startX = value.startLocation.x
+                    guard startX > 28 else { return }
                     let dx = value.translation.width
                     let dy = value.translation.height
-                    // 更严：水平为主、位移足够大，避免滑表格/选文字时误换篇
                     guard abs(dx) > 140,
                           abs(dy) < 36,
                           abs(dx) > abs(dy) * 3.5 else { return }
@@ -390,6 +424,15 @@ struct ArticleReaderView: View {
                         goPrevArticle()
                     }
                 }
+        )
+        // 轻点空白切换工具栏：UITextView/按钮/链接优先消费触摸；表格横滑时 suppress
+        .simultaneousGesture(
+            TapGesture().onEnded {
+                guard !suppressArticleSwipe else { return }
+                withAnimation(AppMotion.optional(AppMotion.chrome, reduceMotion: reduceMotion)) {
+                    showChrome.toggle()
+                }
+            }
         )
         .onAppear {
             if currentID == nil { currentID = article.id }
@@ -539,6 +582,12 @@ struct ArticleReaderView: View {
                             Label("分享链接", systemImage: "square.and.arrow.up")
                         }
                     }
+                    Divider()
+                    Button {
+                        showFormatSheet = true
+                    } label: {
+                        Label("排版", systemImage: "textformat.size")
+                    }
                 } label: {
                     if isFetchingFull || isGeneratingSummary || tts.isLoading {
                         ProgressView().scaleEffect(0.75)
@@ -554,6 +603,9 @@ struct ArticleReaderView: View {
         .sheet(item: $browserItem) { item in
             SafariView(url: item.url).ignoresSafeArea()
                 .id(item.id)
+        }
+        .sheet(isPresented: $showFormatSheet) {
+            formatSheet
         }
         .onDisappear { tts.stop() }
         .onChange(of: tts.isPlaying) { _, playing in
@@ -1025,6 +1077,86 @@ struct ArticleReaderView: View {
             updated.translatedTitle = result.trimmingCharacters(in: .whitespacesAndNewlines)
             store.updateArticle(updated)
         }
+    }
+
+    /// 排版面板：字号 / 主题 / 行高 / 字体，即时写回 SettingsStore
+    private var formatSheet: some View {
+        NavigationStack {
+            Form {
+                Section("正文字号") {
+                    Slider(
+                        value: Binding(
+                            get: { store.fontSize },
+                            set: { store.fontSize = min(28, max(12, $0)) }
+                        ),
+                        in: 12...28,
+                        step: 1
+                    ) {
+                        Text("字号 \(Int(store.fontSize))")
+                    }
+                    .accessibilityLabel("正文字号")
+                    .accessibilityValue("\(Int(store.fontSize)) 点")
+                    Text("\(Int(store.fontSize)) pt")
+                        .font(AppTypography.caption())
+                        .foregroundStyle(.secondary)
+                }
+                Section("阅读主题") {
+                    ThemePalettePicker(selection: Binding(
+                        get: { store.colorTheme },
+                        set: { store.colorTheme = $0 }
+                    ))
+                }
+                Section("行高") {
+                    Slider(
+                        value: Binding(
+                            get: { store.settings.readerLineHeight },
+                            set: { store.settings.readerLineHeight = min(2.5, max(1.15, $0)) }
+                        ),
+                        in: 1.15...2.5,
+                        step: 0.05
+                    ) {
+                        Text("行高")
+                    }
+                    .accessibilityLabel("行高")
+                    .accessibilityValue(String(format: "%.2f", store.settings.readerLineHeight))
+                    Text(String(format: "%.2f", store.settings.readerLineHeight))
+                        .font(AppTypography.caption())
+                        .foregroundStyle(.secondary)
+                }
+                Section("字体") {
+                    ForEach(AppFontFamily.allCases) { family in
+                        Button {
+                            store.appFontFamily = family
+                        } label: {
+                            HStack {
+                                Text(family.displayName)
+                                    .font(AppTypography.body())
+                                    .foregroundStyle(theme.text)
+                                Spacer()
+                                if store.appFontFamily == family {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(theme.accent)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(family.displayName)
+                        .accessibilityAddTraits(store.appFontFamily == family ? .isSelected : [])
+                    }
+                }
+            }
+            .navigationTitle("排版设置")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { showFormatSheet = false }
+                        .accessibilityLabel("完成排版设置")
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 
     private func goNextArticle() {
