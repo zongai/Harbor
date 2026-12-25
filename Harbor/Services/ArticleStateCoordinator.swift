@@ -1,4 +1,4 @@
-﻿import Foundation
+import Foundation
 
 /// 文章状态协调器：已读/收藏链接集与文章索引的独立职责
 /// 单一所有者：readLinks / favoriteLinks / articleIDToFeedID
@@ -130,3 +130,169 @@ final class ArticleStateCoordinator {
         persistReadLinks()
     }
 }
+
+    // MARK: - 查询与水合
+
+    func articlesForFeed(_ feedID: UUID) -> [Article] {
+        store.feeds.first(where: { $0.id == feedID })?.articles ?? []
+    }
+
+    func articleSnapshot(id: UUID, feedID: UUID) -> Article? {
+        guard let i = store.feeds.firstIndex(where: { $0.id == feedID }),
+              let j = store.feeds[i].articles.firstIndex(where: { $0.id == id }) else { return nil }
+        return store.feeds[i].articles[j]
+    }
+
+    func articleSnapshot(id: UUID) -> Article? {
+        guard let feedID = articleIDToFeedID[id] else {
+            rebuildArticleIndex()
+            guard let feedID = articleIDToFeedID[id] else { return nil }
+            return articleSnapshot(id: id, feedID: feedID)
+        }
+        return articleSnapshot(id: id, feedID: feedID)
+    }
+
+    private func recomputeUnreadCount(at feedIndex: Int) {
+        guard store.feeds.indices.contains(feedIndex) else { return }
+        store.feeds[feedIndex].unreadCount = store.feeds[feedIndex].articles.reduce(0) { $0 + ($1.isRead ? 0 : 1) }
+    }
+
+    func hydratedArticle(_ article: Article) -> Article {
+        var a = article
+        if a.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let html = OfflineCache.loadArticleBody(link: a.link), !html.isEmpty {
+            a.content = html
+        }
+        let tc = a.translatedContent?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if tc.isEmpty, let translated = OfflineCache.loadTranslatedHTML(link: a.link), !translated.isEmpty {
+            a.translatedContent = translated
+        }
+        return a
+    }
+
+    // MARK: - 已读 / 收藏
+
+    func markAsRead(_ article: Article) {
+        for i in store.feeds.indices {
+            if let j = store.feeds[i].articles.firstIndex(where: { $0.id == article.id }) {
+                if !store.feeds[i].articles[j].isRead {
+                    store.feeds[i].articles[j].isRead = true
+                    store.feeds[i].unreadCount = max(0, store.feeds[i].unreadCount - 1)
+                    store.articleFlags.bump(store.feeds[i].articles[j].id)
+                    store.articleFlagsEpoch &+= 1
+                }
+                rememberReadLink(store.feeds[i].articles[j].link)
+            }
+        }
+        store.scheduleFeedsPersist()
+    }
+
+    func markAsUnread(_ article: Article) {
+        for i in store.feeds.indices {
+            if let j = store.feeds[i].articles.firstIndex(where: { $0.id == article.id }) {
+                if store.feeds[i].articles[j].isRead {
+                    store.feeds[i].articles[j].isRead = false
+                    store.feeds[i].unreadCount += 1
+                    store.articleFlags.bump(store.feeds[i].articles[j].id)
+                    store.articleFlagsEpoch &+= 1
+                }
+                forgetReadLink(store.feeds[i].articles[j].link)
+            }
+        }
+        store.scheduleFeedsPersist()
+    }
+
+    func markAllAsRead(in feedID: UUID) {
+        guard let i = store.feeds.firstIndex(where: { $0.id == feedID }) else { return }
+        var changed = false
+        for j in store.feeds[i].articles.indices where !store.feeds[i].articles[j].isRead {
+            store.feeds[i].articles[j].isRead = true
+            rememberReadLink(store.feeds[i].articles[j].link)
+            changed = true
+        }
+        if changed {
+            store.feeds[i].unreadCount = 0
+            store.articleFlags.bumpAll(store.feeds[i].articles.map(\.id))
+            store.articleFlagsEpoch &+= 1
+            store.scheduleFeedsPersist()
+        }
+    }
+
+    func toggleFavorite(_ article: Article) {
+        for i in store.feeds.indices {
+            if let j = store.feeds[i].articles.firstIndex(where: { $0.id == article.id }) {
+                let willFavorite = !store.feeds[i].articles[j].isFavorite
+                store.feeds[i].articles[j].isFavorite.toggle()
+                if willFavorite {
+                    store.boostInterest(from: store.feeds[i].articles[j])
+                    rememberFavoriteLink(store.feeds[i].articles[j].link)
+                } else {
+                    forgetFavoriteLink(store.feeds[i].articles[j].link)
+                }
+                store.articleFlags.bump(store.feeds[i].articles[j].id)
+                store.articleFlagsEpoch &+= 1
+            }
+        }
+        store.scheduleFeedsPersist()
+    }
+
+    func updateArticle(_ article: Article) {
+        var article = article
+        article = store.cacheMaintenanceCoordinator.metadataOnly(article)
+        let feedID = articleIDToFeedID[article.id] ?? article.feedID
+        if let i = store.feeds.firstIndex(where: { $0.id == feedID }),
+           let j = store.feeds[i].articles.firstIndex(where: { $0.id == article.id }) {
+            let wasRead = store.feeds[i].articles[j].isRead
+            store.feeds[i].articles[j] = article
+            if wasRead != article.isRead {
+                store.feeds[i].unreadCount += article.isRead ? -1 : 1
+                store.feeds[i].unreadCount = max(0, store.feeds[i].unreadCount)
+            }
+            indexArticle(article.id, feedID: store.feeds[i].id)
+            store.articleFlags.bump(article.id)
+        } else {
+            for i in store.feeds.indices {
+                if let j = store.feeds[i].articles.firstIndex(where: { $0.id == article.id }) {
+                    let wasRead = store.feeds[i].articles[j].isRead
+                    store.feeds[i].articles[j] = article
+                    if wasRead != article.isRead {
+                        store.feeds[i].unreadCount += article.isRead ? -1 : 1
+                        store.feeds[i].unreadCount = max(0, store.feeds[i].unreadCount)
+                    }
+                    indexArticle(article.id, feedID: store.feeds[i].id)
+                    store.articleFlags.bump(article.id)
+                    break
+                }
+            }
+        }
+        store.saveToStorage()
+    }
+
+    func applyListTranslations(
+        _ updates: [(id: UUID, title: String?, summary: String?)],
+        persist: Bool = true
+    ) {
+        guard !updates.isEmpty else { return }
+        var byID: [UUID: (title: String?, summary: String?)] = [:]
+        byID.reserveCapacity(updates.count)
+        for u in updates {
+            var merged = byID[u.id] ?? (nil, nil)
+            if let t = u.title { merged.title = t }
+            if let s = u.summary { merged.summary = s }
+            byID[u.id] = merged
+        }
+        var remaining = byID.count
+        var changed = false
+        for i in store.feeds.indices {
+            guard remaining > 0 else { break }
+            for j in store.feeds[i].articles.indices {
+                guard let patch = byID[store.feeds[i].articles[j].id] else { continue }
+                if let t = patch.title { store.feeds[i].articles[j].translatedTitle = t; changed = true }
+                if let s = patch.summary { store.feeds[i].articles[j].translatedSummary = s; changed = true }
+                remaining -= 1
+                if remaining == 0 { break }
+            }
+        }
+        if changed, persist { store.saveToStorage() }
+    }
+

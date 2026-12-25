@@ -29,8 +29,8 @@ class AppStore: AIService.Runtime {
     var articleFlagsEpoch: UInt64 = 0
 
     /// 订阅列表 section 快照缓存（仅 token 变化时重建）
-    private var _feedSectionsCacheToken: Int = 0
-    private var _feedSectionsSnapshot: [(sectionID: String, group: FeedGroup?, feeds: [RSSFeed])] = []
+    var _feedSectionsCacheToken: Int = 0
+    var _feedSectionsSnapshot: [(sectionID: String, group: FeedGroup?, feeds: [RSSFeed])] = []
 
 
     /// 会话 UI 进度域（独立 @Observable）
@@ -599,115 +599,43 @@ class AppStore: AIService.Runtime {
     var favoriteArticles: [Article] { allArticles.filter(\.isFavorite) }
 
     func articlesForFeed(_ feedID: UUID) -> [Article] {
-        feeds.first(where: { $0.id == feedID })?.articles ?? []
+        articleStateCoordinator.articlesForFeed(feedID)
     }
 
     /// 单篇快照（按 feed 定位，避免 allArticles flatMap）
     func articleSnapshot(id: UUID, feedID: UUID) -> Article? {
-        guard let i = feeds.firstIndex(where: { $0.id == feedID }),
-              let j = feeds[i].articles.firstIndex(where: { $0.id == id }) else { return nil }
-        return feeds[i].articles[j]
+        articleStateCoordinator.articleSnapshot(id: id, feedID: feedID)
     }
 
-    /// 仅用 article.id：走辅助索引
     func articleSnapshot(id: UUID) -> Article? {
-        guard let feedID = articleIDToFeedID[id] else {
-            // 索引未命中时重建一次再试
-            articleStateCoordinator.rebuildArticleIndex()
-            guard let feedID = articleIDToFeedID[id] else { return nil }
-            return articleSnapshot(id: id, feedID: feedID)
-        }
-        return articleSnapshot(id: id, feedID: feedID)
+        articleStateCoordinator.articleSnapshot(id: id)
     }
 
-    private func recomputeUnreadCount(at feedIndex: Int) {
-        guard feeds.indices.contains(feedIndex) else { return }
-        feeds[feedIndex].unreadCount = feeds[feedIndex].articles.reduce(0) { $0 + ($1.isRead ? 0 : 1) }
-    }
 
     /// 按需从 OfflineCache 按 **规范化 link** 水合正文与译文（阅读/翻译唯一读路径）。
     /// 注意：缓存里可能是 RSS 摘要（evacuate 落盘），**不得**因此把 `hasFullContent` 标为 true，
     /// 否则长摘要会跳过自动全文抓取，只能靠用户手动「重新获取」。
     func hydratedArticle(_ article: Article) -> Article {
-        var a = article
-        if a.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           let html = OfflineCache.loadArticleBody(link: a.link), !html.isEmpty {
-            a.content = html
-            // 仅恢复正文；hasFullContent 只由成功的 fetchFullContent 写入
-        }
-        let tc = a.translatedContent?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if tc.isEmpty, let translated = OfflineCache.loadTranslatedHTML(link: a.link), !translated.isEmpty {
-            a.translatedContent = translated
-        }
-        return a
+        articleStateCoordinator.hydratedArticle(article)
     }
 
 
 
 
     func markAsRead(_ article: Article) {
-        for i in feeds.indices {
-            if let j = feeds[i].articles.firstIndex(where: { $0.id == article.id }) {
-                if !feeds[i].articles[j].isRead {
-                    // 就地改字段 + unreadCount；不整源 feeds[i]= 赋值
-                    feeds[i].articles[j].isRead = true
-                    feeds[i].unreadCount = max(0, feeds[i].unreadCount - 1)
-                    articleFlags.bump(feeds[i].articles[j].id)
-                    articleFlagsEpoch &+= 1
-                }
-                articleStateCoordinator.rememberReadLink(feeds[i].articles[j].link)
-            }
-        }
-        scheduleFeedsPersist()
+        articleStateCoordinator.markAsRead(article)
     }
 
     func markAsUnread(_ article: Article) {
-        for i in feeds.indices {
-            if let j = feeds[i].articles.firstIndex(where: { $0.id == article.id }) {
-                if feeds[i].articles[j].isRead {
-                    feeds[i].articles[j].isRead = false
-                    feeds[i].unreadCount += 1
-                    articleFlags.bump(feeds[i].articles[j].id)
-                    articleFlagsEpoch &+= 1
-                }
-                articleStateCoordinator.forgetReadLink(feeds[i].articles[j].link)
-            }
-        }
-        scheduleFeedsPersist()
+        articleStateCoordinator.markAsUnread(article)
     }
 
     func markAllAsRead(in feedID: UUID) {
-        guard let i = feeds.firstIndex(where: { $0.id == feedID }) else { return }
-        var changed = false
-        for j in feeds[i].articles.indices where !feeds[i].articles[j].isRead {
-            feeds[i].articles[j].isRead = true
-            articleStateCoordinator.rememberReadLink(feeds[i].articles[j].link)
-            changed = true
-        }
-        if changed {
-            feeds[i].unreadCount = 0
-            articleFlags.bumpAll(feeds[i].articles.map(\.id))
-            articleFlagsEpoch &+= 1
-            scheduleFeedsPersist()
-        }
+        articleStateCoordinator.markAllAsRead(in: feedID)
     }
 
     func toggleFavorite(_ article: Article) {
-        for i in feeds.indices {
-            if let j = feeds[i].articles.firstIndex(where: { $0.id == article.id }) {
-                let willFavorite = !feeds[i].articles[j].isFavorite
-                feeds[i].articles[j].isFavorite.toggle()
-                if willFavorite {
-                    boostInterest(from: feeds[i].articles[j])
-                    articleStateCoordinator.rememberFavoriteLink(feeds[i].articles[j].link)
-                } else {
-                    articleStateCoordinator.forgetFavoriteLink(feeds[i].articles[j].link)
-                }
-                articleFlags.bump(feeds[i].articles[j].id)
-                articleFlagsEpoch &+= 1
-            }
-        }
-        scheduleFeedsPersist()
+        articleStateCoordinator.toggleFavorite(article)
     }
 
     func persistSettings() {
@@ -715,36 +643,7 @@ class AppStore: AIService.Runtime {
     }
 
     func updateArticle(_ article: Article) {
-        var article = article
-        article = cacheMaintenanceCoordinator.metadataOnly(article)
-        // 优先索引定位
-        let feedID = articleIDToFeedID[article.id] ?? article.feedID
-        if let i = feeds.firstIndex(where: { $0.id == feedID }),
-           let j = feeds[i].articles.firstIndex(where: { $0.id == article.id }) {
-            let wasRead = feeds[i].articles[j].isRead
-            feeds[i].articles[j] = article
-            if wasRead != article.isRead {
-                feeds[i].unreadCount += article.isRead ? -1 : 1
-                feeds[i].unreadCount = max(0, feeds[i].unreadCount)
-            }
-            articleStateCoordinator.indexArticle(article.id, feedID: feeds[i].id)
-            articleFlags.bump(article.id)
-        } else {
-            for i in feeds.indices {
-                if let j = feeds[i].articles.firstIndex(where: { $0.id == article.id }) {
-                    let wasRead = feeds[i].articles[j].isRead
-                    feeds[i].articles[j] = article
-                    if wasRead != article.isRead {
-                        feeds[i].unreadCount += article.isRead ? -1 : 1
-                        feeds[i].unreadCount = max(0, feeds[i].unreadCount)
-                    }
-                    articleStateCoordinator.indexArticle(article.id, feedID: feeds[i].id)
-                    articleFlags.bump(article.id)
-                    break
-                }
-            }
-        }
-        saveToStorage()
+        articleStateCoordinator.updateArticle(article)
     }
 
     func indexArticle(_ articleID: UUID, feedID: UUID) {
@@ -756,63 +655,18 @@ class AppStore: AIService.Runtime {
         _ updates: [(id: UUID, title: String?, summary: String?)],
         persist: Bool = true
     ) {
-        guard !updates.isEmpty else { return }
-        var byID: [UUID: (title: String?, summary: String?)] = [:]
-        byID.reserveCapacity(updates.count)
-        for u in updates {
-            var merged = byID[u.id] ?? (nil, nil)
-            if let t = u.title { merged.title = t }
-            if let s = u.summary { merged.summary = s }
-            byID[u.id] = merged
-        }
-        var remaining = byID.count
-        var changed = false
-        for i in feeds.indices {
-            guard remaining > 0 else { break }
-            for j in feeds[i].articles.indices {
-                guard let patch = byID[feeds[i].articles[j].id] else { continue }
-                if let t = patch.title { feeds[i].articles[j].translatedTitle = t; changed = true }
-                if let s = patch.summary { feeds[i].articles[j].translatedSummary = s; changed = true }
-                remaining -= 1
-                if remaining == 0 { break }
-            }
-        }
-        if changed, persist { saveToStorage() }
+        articleStateCoordinator.applyListTranslations(updates, persist: persist)
     }
 
     func addFeed(_ feed: RSSFeed) {
-        var f = feed
-        f.sortOrder = (feeds.map(\.sortOrder).max() ?? -1) + 1
-        feeds.append(f)
-        let key = Self.canonicalLink(f.url)
-        if !key.isEmpty {
-            SyncMetaStore.recordFeedUpsert(canonicalURL: key)
-        }
-        saveToStorage()
+        feedOrganizationCoordinator.addFeed(feed)
     }
     func deleteFeed(at offsets: IndexSet) {
-        let allowDelete = !(iCloudSyncCoordinator?.feedsLoadFailed ?? false)
-        let removed = offsets.compactMap { feeds.indices.contains($0) ? feeds[$0] : nil }
-        for f in removed {
-            let key = Self.canonicalLink(f.url)
-            if !key.isEmpty {
-                SyncMetaStore.recordFeedDeletion(canonicalURL: key, allowed: allowDelete)
-            }
-        }
-        feeds.remove(atOffsets: offsets)
-        saveToStorage()
+        feedOrganizationCoordinator.deleteFeed(at: offsets)
     }
 
     func deleteAllFeeds() {
-        let allowDelete = !(iCloudSyncCoordinator?.feedsLoadFailed ?? false)
-        for f in feeds {
-            let key = Self.canonicalLink(f.url)
-            if !key.isEmpty {
-                SyncMetaStore.recordFeedDeletion(canonicalURL: key, allowed: allowDelete)
-            }
-        }
-        feeds = []
-        saveToStorage()
+        feedOrganizationCoordinator.deleteAllFeeds()
     }
 
     // MARK: - Settings export / import / AI probe
@@ -963,71 +817,16 @@ class AppStore: AIService.Runtime {
     /// token 包含：feeds 结构/未读/标题/排序/分组、showReadArticles、sortMode、articleFlagsEpoch。
     /// chrome 进度等不参与 token，避免刷新条牵动整表重建。
     func visibleFeedSectionsSnapshot() -> [(sectionID: String, group: FeedGroup?, feeds: [RSSFeed])] {
-        let token = feedSectionsCacheToken()
-        if token == _feedSectionsCacheToken {
-            return _feedSectionsSnapshot
-        }
-        let built: [(sectionID: String, group: FeedGroup?, feeds: [RSSFeed])] = feedsByGroup.compactMap { section in
-            let items = showReadArticles
-                ? section.feeds
-                : section.feeds.filter { $0.unreadCount > 0 }
-            guard !items.isEmpty else { return nil }
-            let sid = section.group?.id.uuidString ?? "__ungrouped__"
-            return (sid, section.group, items)
-        }
-        _feedSectionsCacheToken = token
-        _feedSectionsSnapshot = built
-        return built
+        feedOrganizationCoordinator.visibleFeedSectionsSnapshot()
     }
 
     private func feedSectionsCacheToken() -> Int {
-        var hasher = Hasher()
-        hasher.combine(articleFlagsEpoch)
-        hasher.combine(showReadArticles)
-        hasher.combine(feedSortMode.rawValue)
-        hasher.combine(groups.count)
-        for g in groups {
-            hasher.combine(g.id)
-            hasher.combine(g.sortOrder)
-            hasher.combine(g.name)
-        }
-        hasher.combine(feeds.count)
-        for f in feeds {
-            hasher.combine(f.id)
-            hasher.combine(f.groupID)
-            hasher.combine(f.unreadCount)
-            hasher.combine(f.title)
-            hasher.combine(f.sortOrder)
-            hasher.combine(f.lastFetched?.timeIntervalSince1970 ?? 0)
-            hasher.combine(f.lastRefreshError)
-            hasher.combine(f.faviconURL)
-        }
-        return hasher.finalize()
+        feedOrganizationCoordinator.feedSectionsCacheToken()
     }
 
     /// 按当前 `feedSortMode` 对源列表排序
     func sortedFeeds(_ list: [RSSFeed]) -> [RSSFeed] {
-        switch feedSortMode {
-        case .unreadThenTitle:
-            return list.sorted {
-                if $0.unreadCount != $1.unreadCount { return $0.unreadCount > $1.unreadCount }
-                return $0.title.localizedStandardCompare($1.title) == .orderedAscending
-            }
-        case .title:
-            return list.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        case .lastFetched:
-            return list.sorted {
-                let a = $0.lastFetched ?? .distantPast
-                let b = $1.lastFetched ?? .distantPast
-                if a != b { return a > b }
-                return $0.title.localizedStandardCompare($1.title) == .orderedAscending
-            }
-        case .manual:
-            return list.sorted {
-                if $0.sortOrder != $1.sortOrder { return $0.sortOrder < $1.sortOrder }
-                return $0.title.localizedStandardCompare($1.title) == .orderedAscending
-            }
-        }
+        feedOrganizationCoordinator.sortedFeeds(list)
     }
 
     /// 同组内重排：source/destination 为该组可见列表中的下标

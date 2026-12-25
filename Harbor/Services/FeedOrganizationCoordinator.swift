@@ -141,4 +141,112 @@ final class FeedOrganizationCoordinator {
             SyncMetaStore.recordFeedUpsert(canonicalURL: key)
         }
     }
+
+    // MARK: - Feed CRUD
+
+    func addFeed(_ feed: RSSFeed) {
+        var f = feed
+        f.sortOrder = (store.feeds.map(\.sortOrder).max() ?? -1) + 1
+        store.feeds.append(f)
+        let key = AppStore.canonicalLink(f.url)
+        if !key.isEmpty {
+            SyncMetaStore.recordFeedUpsert(canonicalURL: key)
+        }
+        store.saveToStorage()
+    }
+
+    func deleteFeed(at offsets: IndexSet) {
+        let allowDelete = !(store.iCloudSyncCoordinator?.feedsLoadFailed ?? false)
+        let removed = offsets.compactMap { store.feeds.indices.contains($0) ? store.feeds[$0] : nil }
+        for f in removed {
+            let key = AppStore.canonicalLink(f.url)
+            if !key.isEmpty {
+                SyncMetaStore.recordFeedDeletion(canonicalURL: key, allowed: allowDelete)
+            }
+        }
+        store.feeds.remove(atOffsets: offsets)
+        store.saveToStorage()
+    }
+
+    func deleteAllFeeds() {
+        let allowDelete = !(store.iCloudSyncCoordinator?.feedsLoadFailed ?? false)
+        for f in store.feeds {
+            let key = AppStore.canonicalLink(f.url)
+            if !key.isEmpty {
+                SyncMetaStore.recordFeedDeletion(canonicalURL: key, allowed: allowDelete)
+            }
+        }
+        store.feeds = []
+        store.saveToStorage()
+    }
+
+    // MARK: - List sections
+
+    func visibleFeedSectionsSnapshot() -> [(sectionID: String, group: FeedGroup?, feeds: [RSSFeed])] {
+        let token = feedSectionsCacheToken()
+        if token == store._feedSectionsCacheToken {
+            return store._feedSectionsSnapshot
+        }
+        let built: [(sectionID: String, group: FeedGroup?, feeds: [RSSFeed])] = store.feedsByGroup.compactMap { section in
+            let items = store.showReadArticles
+                ? section.feeds
+                : section.feeds.filter { $0.unreadCount > 0 }
+            guard !items.isEmpty else { return nil }
+            let sid = section.group?.id.uuidString ?? "__ungrouped__"
+            return (sid, section.group, items)
+        }
+        store._feedSectionsCacheToken = token
+        store._feedSectionsSnapshot = built
+        return built
+    }
+
+    func feedSectionsCacheToken() -> Int {
+        var hasher = Hasher()
+        hasher.combine(store.articleFlagsEpoch)
+        hasher.combine(store.showReadArticles)
+        hasher.combine(store.feedSortMode.rawValue)
+        hasher.combine(store.groups.count)
+        for g in store.groups {
+            hasher.combine(g.id)
+            hasher.combine(g.sortOrder)
+            hasher.combine(g.name)
+        }
+        hasher.combine(store.feeds.count)
+        for f in store.feeds {
+            hasher.combine(f.id)
+            hasher.combine(f.groupID)
+            hasher.combine(f.unreadCount)
+            hasher.combine(f.title)
+            hasher.combine(f.sortOrder)
+            hasher.combine(f.lastFetched?.timeIntervalSince1970 ?? 0)
+            hasher.combine(f.lastRefreshError)
+            hasher.combine(f.faviconURL)
+        }
+        return hasher.finalize()
+    }
+
+    func sortedFeeds(_ list: [RSSFeed]) -> [RSSFeed] {
+        switch store.feedSortMode {
+        case .unreadThenTitle:
+            return list.sorted {
+                if $0.unreadCount != $1.unreadCount { return $0.unreadCount > $1.unreadCount }
+                return $0.title.localizedStandardCompare($1.title) == .orderedAscending
+            }
+        case .title:
+            return list.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case .lastFetched:
+            return list.sorted {
+                let a = $0.lastFetched ?? .distantPast
+                let b = $1.lastFetched ?? .distantPast
+                if a != b { return a > b }
+                return $0.title.localizedStandardCompare($1.title) == .orderedAscending
+            }
+        case .manual:
+            return list.sorted {
+                if $0.sortOrder != $1.sortOrder { return $0.sortOrder < $1.sortOrder }
+                return $0.title.localizedStandardCompare($1.title) == .orderedAscending
+            }
+        }
+    }
 }
+
