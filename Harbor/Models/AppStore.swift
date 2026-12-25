@@ -503,6 +503,8 @@ class AppStore: AIService.Runtime {
     private(set) var translationPipelineCoordinator: TranslationPipelineCoordinator!
     /// 内容策略（全文前缀 / 黑名单）
     private(set) var contentPolicyCoordinator: ContentPolicyCoordinator!
+    private(set) var summaryPresetCoordinator: SummaryPresetCoordinator!
+    private(set) var articleReadingCoordinator: ArticleReadingCoordinator!
 
     /// 已读链接集（转发给 articleStateCoordinator）
     var readArticleLinks: Set<String> {
@@ -540,6 +542,8 @@ class AppStore: AIService.Runtime {
         aiGenerationCoordinator = AIGenerationCoordinator(store: self)
         translationPipelineCoordinator = TranslationPipelineCoordinator(store: self)
         contentPolicyCoordinator = ContentPolicyCoordinator(store: self)
+        summaryPresetCoordinator = SummaryPresetCoordinator(store: self)
+        articleReadingCoordinator = ArticleReadingCoordinator(store: self)
 
         loadFromStorage()
 
@@ -1414,105 +1418,37 @@ class AppStore: AIService.Runtime {
 
     /// 合并内置默认与已存预设（保证内置始终存在）
     func ensureSummaryPromptPresets() {
-        var byID = Dictionary(uniqueKeysWithValues: summaryPromptPresets.map { ($0.id, $0) })
-        for built in SummaryPromptPreset.builtInDefaults {
-            if byID[built.id] == nil {
-                byID[built.id] = built
-            } else if var existing = byID[built.id] {
-                existing.isBuiltIn = true
-                if existing.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    existing.name = built.name
-                }
-                byID[built.id] = existing
-            }
-        }
-        // 内置在前，自定义在后
-        let builtIDs = SummaryPromptPreset.builtInDefaults.map(\.id)
-        var ordered: [SummaryPromptPreset] = []
-        for id in builtIDs {
-            if let p = byID[id] { ordered.append(p) }
-        }
-        for p in summaryPromptPresets where !builtIDs.contains(p.id) {
-            ordered.append(p)
-        }
-        summaryPromptPresets = ordered
-        if !summaryPromptPresets.contains(where: { $0.id == globalSummaryPresetID }) {
-            globalSummaryPresetID = SummaryPromptPreset.standardID
-        }
+        summaryPresetCoordinator.ensureSummaryPromptPresets()
     }
 
     func preset(forID id: String) -> SummaryPromptPreset? {
-        if id == SummaryPromptPreset.globalID { return nil }
-        return summaryPromptPresets.first(where: { $0.id == id })
+        summaryPresetCoordinator.preset(forID: id)
     }
 
     func displayName(forPresetID id: String) -> String {
-        if id == SummaryPromptPreset.globalID { return SummaryPromptPreset.globalName }
-        return preset(forID: id)?.name ?? id
+        summaryPresetCoordinator.displayName(forPresetID: id)
     }
 
-    /// 解析摘要 Prompt：分组预设 → 全局默认 → 自定义/标准模板
     func resolvedSummaryPrompt(for article: Article) -> String {
-        ensureSummaryPromptPresets()
-        var presetID = SummaryPromptPreset.globalID
-        if let feed = feeds.first(where: { $0.id == article.feedID }),
-           let gid = feed.groupID,
-           let group = groups.first(where: { $0.id == gid }) {
-            presetID = group.summaryPromptPresetID
-        }
-        if presetID.isEmpty || presetID == SummaryPromptPreset.globalID {
-            presetID = globalSummaryPresetID
-        }
-        if let preset = preset(forID: presetID) {
-            let t = preset.template.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !t.isEmpty { return t }
-        }
-        // 标准预设且用户改过全局 summaryPrompt 时回退
-        let custom = summaryPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !custom.isEmpty { return custom }
-        return SummaryPromptPreset.builtInDefaults.first(where: { $0.id == SummaryPromptPreset.standardID })?.template
-            ?? AppStore.defaultSummaryPrompt
+        summaryPresetCoordinator.resolvedSummaryPrompt(for: article)
     }
 
     func setGroupSummaryPreset(_ groupID: UUID, presetID: String) {
-        guard let idx = groups.firstIndex(where: { $0.id == groupID }) else { return }
-        groups[idx].summaryPromptPresetID = presetID.isEmpty ? SummaryPromptPreset.globalID : presetID
-        if !groupsLoadFailed { FeedRepository.saveGroups(groups) }
-        saveToStorage()
+        summaryPresetCoordinator.setGroupSummaryPreset(groupID, presetID: presetID)
     }
 
     func upsertSummaryPreset(_ preset: SummaryPromptPreset) {
-        ensureSummaryPromptPresets()
-        if let idx = summaryPromptPresets.firstIndex(where: { $0.id == preset.id }) {
-            summaryPromptPresets[idx] = preset
-        } else {
-            summaryPromptPresets.append(preset)
-        }
-        persistSettings()
+        summaryPresetCoordinator.upsertSummaryPreset(preset)
     }
 
     func deleteSummaryPreset(id: String) {
-        ensureSummaryPromptPresets()
-        guard let p = summaryPromptPresets.first(where: { $0.id == id }), !p.isBuiltIn else { return }
-        summaryPromptPresets.removeAll { $0.id == id }
-        if globalSummaryPresetID == id {
-            globalSummaryPresetID = SummaryPromptPreset.standardID
-        }
-        for i in feeds.indices where feeds[i].summaryPromptPresetID == id {
-            feeds[i].summaryPromptPresetID = SummaryPromptPreset.globalID
-        }
-        for i in groups.indices where groups[i].summaryPromptPresetID == id {
-            groups[i].summaryPromptPresetID = SummaryPromptPreset.globalID
-        }
-        if !groupsLoadFailed { FeedRepository.saveGroups(groups) }
-        persistSettings()
-        saveToStorage()
+        summaryPresetCoordinator.deleteSummaryPreset(id: id)
     }
 
     func resetSummaryPresetToDefault(id: String) {
-        guard let built = SummaryPromptPreset.builtInDefaults.first(where: { $0.id == id }) else { return }
-        upsertSummaryPreset(built)
+        summaryPresetCoordinator.resetSummaryPresetToDefault(id: id)
     }
+
 
     func generateSummary(for article: Article) async throws -> (text: String, providerName: String) {
         try await AIService.generateSummary(article: article, runtime: self)
@@ -1738,54 +1674,17 @@ class AppStore: AIService.Runtime {
     }
 
     func updateReadingProgress(articleID: UUID, progress: Double, position: ReaderPosition? = nil, persist: Bool = true) {
-        let p = min(1, max(0, progress))
-        for i in feeds.indices {
-            if let j = feeds[i].articles.firstIndex(where: { $0.id == articleID }) {
-                let old = feeds[i].articles[j].readingProgress
-                // 允许向回读更新；末尾强制 100%
-                let finalP = p >= 0.98 ? 1.0 : p
-                if abs(old - finalP) < 0.02, position == nil, finalP < 1.0 { return }
-                feeds[i].articles[j].readingProgress = finalP
-                if let position {
-                    feeds[i].articles[j].readerPosition = position
-                } else {
-                    // 由进度近似段落锚点，供恢复滚动
-                    feeds[i].articles[j].readerPosition = ReaderPosition(
-                        paragraphIndex: max(0, Int(finalP * 100)),
-                        offsetInParagraph: finalP
-                    )
-                }
-                if persist { saveToStorage() }
-                return
-            }
-        }
+        articleReadingCoordinator.updateReadingProgress(articleID: articleID, progress: progress, position: position, persist: persist)
     }
 
     func addHighlight(articleID: UUID, text: String, note: String = "") {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return }
-        for i in feeds.indices {
-            if let j = feeds[i].articles.firstIndex(where: { $0.id == articleID }) {
-                var list = feeds[i].articles[j].highlights
-                if list.contains(where: { $0.text == t }) { return }
-                list.insert(TextHighlight(text: t, note: note), at: 0)
-                if list.count > 50 { list = Array(list.prefix(50)) }
-                feeds[i].articles[j].highlights = list
-                saveToStorage()
-                return
-            }
-        }
+        articleReadingCoordinator.addHighlight(articleID: articleID, text: text, note: note)
     }
 
     func removeHighlight(articleID: UUID, highlightID: UUID) {
-        for i in feeds.indices {
-            if let j = feeds[i].articles.firstIndex(where: { $0.id == articleID }) {
-                feeds[i].articles[j].highlights.removeAll { $0.id == highlightID }
-                saveToStorage()
-                return
-            }
-        }
+        articleReadingCoordinator.removeHighlight(articleID: articleID, highlightID: highlightID)
     }
+
 
 
     func exportOPML() -> String {
