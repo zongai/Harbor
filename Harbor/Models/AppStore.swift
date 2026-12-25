@@ -747,7 +747,7 @@ class AppStore: AIService.Runtime {
     }
 
     /// - Parameter persist: 批量翻译时可传 false，结束后再统一 saveToStorage，避免每批写盘
-    func applyListTranslations
+    func applyListTranslations(
         _ updates: [(id: UUID, title: String?, summary: String?)],
         persist: Bool = true
     ) {
