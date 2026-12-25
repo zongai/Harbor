@@ -21,7 +21,7 @@ class AppStore: AIService.Runtime {
     }
 
     /// 分组解码失败时禁止写回
-    private(set) var groupsLoadFailed = false
+    var groupsLoadFailed = false
     var collapsedGroupIDs: Set<UUID> = []
     var isUngroupedCollapsed: Bool = false
     var selectedFeedID: UUID?
@@ -358,8 +358,7 @@ class AppStore: AIService.Runtime {
     /// 缓存维护协调器（从 AppStore 迁出的独立职责）
     private(set) var cacheMaintenanceCoordinator: CacheMaintenanceCoordinator!
     /// 已读/收藏等引起的 feeds 全量落盘防抖任务
-    private var pendingFeedsPersistTask: Task<Void, Never>?
-    private static let feedsPersistDelayNs: UInt64 = 1_200_000_000
+    static let feedsPersistDelayNs: UInt64 = 1_200_000_000
 
     // 兼容访问 → chrome（Observation 追踪 chrome 内属性）
     var isLoading: Bool {
@@ -505,6 +504,7 @@ class AppStore: AIService.Runtime {
     private(set) var contentPolicyCoordinator: ContentPolicyCoordinator!
     private(set) var summaryPresetCoordinator: SummaryPresetCoordinator!
     private(set) var articleReadingCoordinator: ArticleReadingCoordinator!
+    private(set) var appPersistenceCoordinator: AppPersistenceCoordinator!
 
     /// 已读链接集（转发给 articleStateCoordinator）
     var readArticleLinks: Set<String> {
@@ -544,6 +544,7 @@ class AppStore: AIService.Runtime {
         contentPolicyCoordinator = ContentPolicyCoordinator(store: self)
         summaryPresetCoordinator = SummaryPresetCoordinator(store: self)
         articleReadingCoordinator = ArticleReadingCoordinator(store: self)
+        appPersistenceCoordinator = AppPersistenceCoordinator(store: self)
 
         loadFromStorage()
 
@@ -710,8 +711,7 @@ class AppStore: AIService.Runtime {
     }
 
     func persistSettings() {
-        SettingsRepository.save(makePersistedSettings())
-        scheduleICloudPush(kind: .settings)
+        appPersistenceCoordinator.persistSettings()
     }
 
     func updateArticle(_ article: Article) {
@@ -1089,11 +1089,11 @@ class AppStore: AIService.Runtime {
     }
 
 
-    private func persistCollapsedGroups() {
+    func persistCollapsedGroups() {
         FeedRepository.saveCollapsedState(groupIDs: collapsedGroupIDs, isUngroupedCollapsed: isUngroupedCollapsed)
     }
 
-    private func loadCollapsedGroups() {
+    func loadCollapsedGroups() {
         collapsedGroupIDs = FeedRepository.loadCollapsedGroupIDs()
         isUngroupedCollapsed = FeedRepository.loadIsUngroupedCollapsed()
     }
@@ -1705,164 +1705,11 @@ class AppStore: AIService.Runtime {
 
 
     func makePersistedSettings() -> PersistedAppSettings {
-        PersistedAppSettings(
-            fontSize: fontSize,
-            listTitleFontSize: listTitleFontSize,
-            listSummaryFontSize: listSummaryFontSize,
-            readerTitleFontSize: readerTitleFontSize,
-            aiSummaryFontSize: aiSummaryFontSize,
-            feedTitleFontSize: feedTitleFontSize,
-            groupTitleFontSize: groupTitleFontSize,
-            titleDisplayMode: titleDisplayMode,
-            defaultTranslationEngine: defaultTranslationEngine,
-            translationEngineChain: translationEngineChain,
-            showReadArticles: showReadArticles,
-            showUnreadCount: showUnreadCount,
-            translationPrompt: translationPrompt,
-            translationRefinementPrompt: translationRefinementPrompt,
-            summaryPrompt: summaryPrompt,
-            explainPrompt: explainPrompt,
-            readRetentionDays: readRetentionDays,
-                        fullContentCacheDays: fullContentCacheDays,
-            wifiPrefetchFullContent: wifiPrefetchFullContent,
-            wifiPrefetchMaxArticles: wifiPrefetchMaxArticles,
-            wifiPrefetchUnreadOnly: wifiPrefetchUnreadOnly,
-            fullContentURLPrefixEnabled: fullContentURLPrefixEnabled,
-            fullContentURLPrefix: fullContentURLPrefix,
-            fullContentURLPrefixes: fullContentURLPrefixes,
-            googlebotFullContentFallbackEnabled: googlebotFullContentFallbackEnabled,
-            globalSummaryPresetID: globalSummaryPresetID,
-            summaryPromptPresets: summaryPromptPresets,
-            smartInterestFilterEnabled: smartInterestFilterEnabled,
-            autoMarkLowInterestRead: autoMarkLowInterestRead,
-            lowInterestThreshold: lowInterestThreshold,
-            sortByInterestScore: sortByInterestScore,
-            modelRoutingEnabled: modelRoutingEnabled,
-            modelRoutingShortLimit: modelRoutingShortLimit,
-            interestWeights: interestWeights,
-            ttsVoice: ttsVoice,
-            ttsRate: ttsRate,
-            colorThemeRaw: colorTheme.rawValue,
-            appearanceModeRaw: appearanceMode.rawValue,
-            appFontFamilyRaw: appFontFamily.rawValue,
-            feedSortModeRaw: feedSortMode.rawValue,
-            targetLanguage: targetLanguage,
-            translationConcurrency: translationConcurrency,
-            verifyTranslationLanguage: verifyTranslationLanguage,
-            microsoftTranslateRegion: microsoftTranslateRegion,
-            lingvaCustomBase: lingvaCustomBase,
-            aiOutputLanguage: aiOutputLanguage,
-            aiProviders: aiProviders,
-            defaultSummaryProviderID: defaultSummaryProviderID,
-            defaultTranslationProviderID: defaultTranslationProviderID,
-            defaultExplainProviderID: defaultExplainProviderID,
-            aiBlacklistTerms: aiBlacklistTerms,
-            articleBlacklistTerms: articleBlacklistTerms,
-            aiBlacklistFallbackProviderID: aiBlacklistFallbackProviderID,
-            defaultChatProviderID: defaultChatProviderID,
-            bookDefaultReadingMode: settings.bookDefaultReadingMode,
-            bookTTSRate: settings.bookTTSRate,
-            bookAutoLanguageVoice: settings.bookAutoLanguageVoice,
-            bookLayoutMode: settings.bookLayoutMode,
-            readerLineHeight: settings.readerLineHeight,
-            readerParagraphSpacing: settings.readerParagraphSpacing,
-            readerFirstLineIndentEm: settings.readerFirstLineIndentEm,
-            iCloudSyncEnabled: ICloudSyncService.isEnabled
-        )
+        appPersistenceCoordinator.makePersistedSettings()
     }
 
     func applyPersistedSettings(_ s: PersistedAppSettings) {
-        fontSize = s.fontSize
-        listTitleFontSize = s.listTitleFontSize
-        listSummaryFontSize = s.listSummaryFontSize
-        readerTitleFontSize = s.readerTitleFontSize
-        aiSummaryFontSize = s.aiSummaryFontSize
-        feedTitleFontSize = s.feedTitleFontSize
-        groupTitleFontSize = s.groupTitleFontSize
-        titleDisplayMode = s.titleDisplayMode
-        defaultTranslationEngine = s.defaultTranslationEngine
-        translationEngineChain = s.translationEngineChain
-        showReadArticles = s.showReadArticles
-        showUnreadCount = s.showUnreadCount
-        translationPrompt = s.translationPrompt
-        translationRefinementPrompt = s.translationRefinementPrompt
-        summaryPrompt = s.summaryPrompt
-        explainPrompt = s.explainPrompt
-        Self.migrateLegacyDefaultPrompts(
-            translation: &translationPrompt,
-            summary: &summaryPrompt,
-            explain: &explainPrompt
-        )
-        readRetentionDays = s.readRetentionDays
-        fullContentCacheDays = s.fullContentCacheDays
-        wifiPrefetchFullContent = s.wifiPrefetchFullContent
-        wifiPrefetchMaxArticles = min(100, max(5, s.wifiPrefetchMaxArticles))
-        wifiPrefetchUnreadOnly = s.wifiPrefetchUnreadOnly
-        fullContentURLPrefixEnabled = s.fullContentURLPrefixEnabled
-        fullContentURLPrefix = s.fullContentURLPrefix
-        fullContentURLPrefixes = s.fullContentURLPrefixes
-        if fullContentURLPrefixEnabled {
-            ensureFullContentURLPrefixesSeeded()
-        }
-        googlebotFullContentFallbackEnabled = s.googlebotFullContentFallbackEnabled
-        globalSummaryPresetID = s.globalSummaryPresetID
-        summaryPromptPresets = s.summaryPromptPresets
-        ensureSummaryPromptPresets()
-        if !summaryPromptPresets.contains(where: { $0.id == globalSummaryPresetID }) {
-            globalSummaryPresetID = SummaryPromptPreset.standardID
-        }
-        smartInterestFilterEnabled = s.smartInterestFilterEnabled
-        autoMarkLowInterestRead = s.autoMarkLowInterestRead
-        lowInterestThreshold = s.lowInterestThreshold
-        sortByInterestScore = s.sortByInterestScore
-        modelRoutingEnabled = s.modelRoutingEnabled
-        modelRoutingShortLimit = s.modelRoutingShortLimit
-        interestWeights = s.interestWeights
-        ttsVoice = s.ttsVoice
-        ttsRate = s.ttsRate
-        settings.bookDefaultReadingMode = s.bookDefaultReadingMode
-        settings.bookTTSRate = s.bookTTSRate
-        settings.bookAutoLanguageVoice = s.bookAutoLanguageVoice
-        settings.bookLayoutMode = s.bookLayoutMode
-        settings.readerLineHeight = min(2.5, max(1.15, s.readerLineHeight))
-        settings.readerParagraphSpacing = min(1.8, max(0.15, s.readerParagraphSpacing))
-        settings.readerFirstLineIndentEm = min(3.0, max(0, s.readerFirstLineIndentEm))
-        ICloudSyncService.isEnabled = s.iCloudSyncEnabled
-        if let theme = ReadingTheme(rawValue: s.colorThemeRaw) {
-            colorTheme = theme
-        } else {
-            switch s.colorThemeRaw {
-            case "azure": colorTheme = .classicLight
-            case "sepia": colorTheme = .sepiaPaper
-            case "midnight": colorTheme = .midnightBlue
-            case "forest": colorTheme = .forestSage
-            case "graphite": colorTheme = .nightDark
-            default: break
-            }
-        }
-        if let mode = AppearanceMode(rawValue: s.appearanceModeRaw) {
-            appearanceMode = mode
-        }
-        if let font = AppFontFamily(rawValue: s.appFontFamilyRaw) {
-            appFontFamily = font
-        }
-        if let sort = FeedSortMode(rawValue: s.feedSortModeRaw) {
-            feedSortMode = sort
-        }
-        targetLanguage = s.targetLanguage
-        translationConcurrency = s.translationConcurrency
-        verifyTranslationLanguage = s.verifyTranslationLanguage
-        microsoftTranslateRegion = s.microsoftTranslateRegion
-        lingvaCustomBase = s.lingvaCustomBase
-        aiOutputLanguage = s.aiOutputLanguage
-        aiProviders = s.aiProviders
-        defaultSummaryProviderID = s.defaultSummaryProviderID
-        defaultTranslationProviderID = s.defaultTranslationProviderID
-        defaultExplainProviderID = s.defaultExplainProviderID
-        aiBlacklistTerms = s.aiBlacklistTerms
-        articleBlacklistTerms = s.articleBlacklistTerms
-        aiBlacklistFallbackProviderID = s.aiBlacklistFallbackProviderID
-        defaultChatProviderID = s.defaultChatProviderID
+        appPersistenceCoordinator.applyPersistedSettings(s)
     }
 
     /// 高频路径防抖写入 feeds 元数据快照。
@@ -1871,97 +1718,20 @@ class AppStore: AIService.Runtime {
     /// - 正文：OfflineCache HTML 在 evacuate / saveFeeds 时落盘
     /// - feeds.json：合并后的元数据（标题/摘要/标志），杀进程最多丢防抖间隔内的非标志字段
     func scheduleFeedsPersist() {
-        // 加载失败时禁止写 feeds，防止覆盖原损坏文件
-        guard !feedsLoadFailed else { return }
-        pendingFeedsPersistTask?.cancel()
-        pendingFeedsPersistTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: Self.feedsPersistDelayNs)
-            guard !Task.isCancelled else { return }
-            pendingFeedsPersistTask = nil
-            cacheMaintenanceCoordinator.evacuateAllHeavyBodiesInMemory()
-            // 持久化串行化：确保旧快照不覆盖新数据
-            PersistenceQueue.shared.sync {
-                FeedRepository.saveFeeds(feeds)
-            }
-            articleStateCoordinator.persistReadLinks()
-            articleStateCoordinator.persistFavoriteLinks()
-            // 已读/收藏路径：长防抖推 iCloud，避免每次点已读都全量推
-            scheduleICloudPush(kind: .readState)
-        }
+        appPersistenceCoordinator.scheduleFeedsPersist()
     }
 
     /// 立即写入待定的 feeds（进入后台 / 完整 save / 刷新结束）
     func flushPendingFeedsPersist() {
-        // 加载失败时禁止写 feeds，防止覆盖原损坏文件
-        guard !feedsLoadFailed else { return }
-        pendingFeedsPersistTask?.cancel()
-        pendingFeedsPersistTask = nil
-        cacheMaintenanceCoordinator.evacuateAllHeavyBodiesInMemory()
-        // 持久化串行化
-        PersistenceQueue.shared.sync {
-            FeedRepository.saveFeeds(feeds)
-        }
-        articleStateCoordinator.persistReadLinks()
-        articleStateCoordinator.persistFavoriteLinks()
+        appPersistenceCoordinator.flushPendingFeedsPersist()
     }
 
     func saveToStorage() {
-        // 合并未刷盘的已读/收藏变更，避免被后续逻辑覆盖为旧快照
-        pendingFeedsPersistTask?.cancel()
-        pendingFeedsPersistTask = nil
-        cacheMaintenanceCoordinator.evacuateAllHeavyBodiesInMemory()
-        // 加载失败时禁止写 feeds
-        guard !feedsLoadFailed else { return }
-        // 持久化串行化：保证 feeds 写入顺序
-        PersistenceQueue.shared.sync {
-            FeedRepository.saveFeeds(feeds)
-        }
-        if !groupsLoadFailed { FeedRepository.saveGroups(groups) }
-        persistCollapsedGroups()
-        articleStateCoordinator.persistReadLinks()
-        articleStateCoordinator.persistFavoriteLinks()
-        SettingsRepository.save(makePersistedSettings())
-        aiChatCoordinator.persist()
-        scheduleICloudPush(kind: .catalog)
+        appPersistenceCoordinator.saveToStorage()
     }
 
     func loadFromStorage() {
-        switch OfflineCache.loadFeeds() {
-        case .notExists:
-            feeds = []  // 全新安装，无 feeds.json，保持空
-        case .success(let loadedFeeds):
-            feeds = loadedFeeds
-        case .failure(let error):
-            // 加载失败：备份原文件，本次会话禁止写 feeds，禁止 iCloud 推送与合并
-            handleFeedsLoadFailure(error)
-            feeds = []  // 不覆盖原文件，内存中置空以避免崩溃
-        }
-        switch FeedRepository.loadGroups() {
-        case .notExists:
-            groups = []
-        case .success(let g):
-            groups = g
-        case .failure(let error, let raw):
-            // 备份原始 bytes，禁止本会话 saveGroups 覆盖
-            groupsLoadFailed = true
-            let backupDir = AppStorageEnvironment.fileRoot
-            let backup = backupDir.appendingPathComponent("groups_failed_\(Int(Date().timeIntervalSince1970)).json")
-            try? raw.write(to: backup, options: [.atomic])
-            let path = backup.lastPathComponent
-            let base = loadFailureMessage.map { $0 + "\n" } ?? ""
-            loadFailureMessage = base + "分组数据加载失败，已备份 \(path)：\(error.localizedDescription)"
-            groups = []
-        }
-        loadCollapsedGroups()
-        articleStateCoordinator.loadReadLinks()
-        articleStateCoordinator.loadFavoriteLinks()
-        articleStateCoordinator.applyFlagLinksToFeeds()
-        articleStateCoordinator.rebuildArticleIndex()
-        applyPersistedSettings(SettingsRepository.load())
-        aiChatCoordinator.loadFromStorage()
-        // 启动后剥离已落盘的大正文，降低常驻内存；并纠正无缓存的误标全文
-        cacheMaintenanceCoordinator.evacuateAllHeavyBodiesInMemory()
-        cacheMaintenanceCoordinator.recoverOrphanFullContentFlags()
+        appPersistenceCoordinator.loadFromStorage()
     }
 
     // MARK: - iCloud 同步（已迁出至 ICloudSyncCoordinator，AppStore 保留转发接口）
@@ -1993,12 +1763,12 @@ class AppStore: AIService.Runtime {
 
     /// 加载失败处理（转发给协调器）
     func handleFeedsLoadFailure(_ error: Error) {
-        iCloudSyncCoordinator.handleFeedsLoadFailure(error)
+        appPersistenceCoordinator.handleFeedsLoadFailure(error)
     }
 
     /// 云端设置快照（不含密钥）
     func makePersistedSettingsForCloud() -> PersistedAppSettings {
-        makePersistedSettings()
+        appPersistenceCoordinator.makePersistedSettingsForCloud()
     }
 
     // MARK: - AI Chat
