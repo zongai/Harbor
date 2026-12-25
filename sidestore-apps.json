@@ -1,7 +1,7 @@
 {
   "apps": [
     {
-      "file": "Harbor-1.3-134-build226-main.ipa",
+      "file": "Harbor-1.3-134-build237-main.ipa",
       "bundleIdentifier": "com.example.Harbor",
       "name": "Harbor",
       "developerName": "zongai",
@@ -11,8 +11,8 @@
       "banner": "https://raw.githubusercontent.com/zongai/zoo/refs/heads/main/banner.png",
       "tintColor": "3478F6",
       "version": "1.3.134",
-      "versionDate": "2026-12-23",
-      "versionDescription": "v1.3-134 (build 226)：多全文 URL 前缀与失败切换；解锁 API（freedium）；正文原子分块启发式。",
+      "versionDate": "2026-12-25",
+      "versionDescription": "v1.3-134 (build 237)：多全文 URL 前缀与失败切换；解锁 API（freedium）；正文原子分块启发式。",
       "minOSVersion": "17.0",
       "size": 5504115
     }
