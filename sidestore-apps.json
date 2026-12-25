@@ -19,7 +19,7 @@
     {
       "file": "Harbor-1.3-134-build237.ipa",
       "bundleIdentifier": "com.example.Harbor",
-      "name": "Harbor",
+      "name": "Harbor Beta",
       "developerName": "zongai",
       "subtitle": "RSS · EPUB · OPDS",
       "localizedDescription": "Harbor（观澜）：原生 RSS 阅读器，支持全文、翻译、AI 摘要、EPUB/OPDS 书架与 Edge TTS。",
