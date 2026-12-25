@@ -7,7 +7,7 @@ protocol PersistenceStore: Sendable {
     /// 保存订阅；失败时抛出可记录的错误，不再静默吞掉
     func saveFeeds(_ feeds: [RSSFeed]) throws
     /// 加载分组
-    func loadGroups() -> [FeedGroup]
+    func loadGroups() -> FeedRepository.GroupsLoadResult
     /// 保存分组
     func saveGroups(_ groups: [FeedGroup]) throws
     /// 加载折叠状态
@@ -34,7 +34,7 @@ final class DefaultPersistenceStore: PersistenceStore {
         try OfflineCache.saveFeedsThrowing(feeds)
     }
 
-    func loadGroups() -> [FeedGroup] {
+    func loadGroups() -> FeedRepository.GroupsLoadResult {
         FeedRepository.loadGroups()
     }
 

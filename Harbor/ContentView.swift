@@ -49,5 +49,26 @@ struct ContentView: View {
             // 预热网络监视，供书籍 TTS 离线策略使用（不影响 RSS）
             _ = NetworkReachability.shared
         }
+        .safeAreaInset(edge: .top) {
+            if let msg = store.loadFailureMessage, !msg.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("数据加载问题")
+                        .font(.headline)
+                    Text(msg)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                    Button("知道了") {
+                        store.loadFailureMessage = nil
+                    }
+                    .font(.caption.weight(.semibold))
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.yellow.opacity(0.4))
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("数据加载失败提示")
+            }
+        }
     }
 }

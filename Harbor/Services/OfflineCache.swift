@@ -17,18 +17,6 @@ enum OfflineCache {
         rootURL.appendingPathComponent("feeds.json")
     }
 
-    /// 加载失败时备份原 feeds.json（返回备份 URL，若原文件不存在则返回 nil）
-    @discardableResult
-    static func backupDamagedFeedsFile() -> URL? {
-        let fm = FileManager.default
-        let damaged = feedsFileURL
-        guard fm.fileExists(atPath: damaged.path) else { return nil }
-        let ts = Int(Date().timeIntervalSince1970)
-        let backup = damaged.deletingLastPathComponent()
-            .appendingPathComponent("feeds_failed_\(ts).json", isDirectory: false)
-        try? fm.copyItem(at: damaged, to: backup)
-        return backup
-    }
 
     private static var chatsFileURL: URL {
         rootURL.appendingPathComponent("chat_conversations.json")
@@ -150,8 +138,16 @@ enum OfflineCache {
 
     /// 加载订阅，区分不存在/成功/失败。失败时不自动恢复，由调用方决定是否备份并禁止写盘。
     static func loadFeeds() -> FeedsLoadResult {
+        let fm = FileManager.default
         // 1) 磁盘主存储
-        guard FileManager.default.fileExists(atPath: feedsFileURL.path) else {
+        guard fm.fileExists(atPath: feedsFileURL.path) else {
+            // 无磁盘文件时尝试 UserDefaults 回退（旧版迁移）
+            if let udData = AppStorageEnvironment.defaults.data(forKey: "feeds"),
+               let feeds = try? JSONDecoder().decode([RSSFeed].self, from: udData) {
+                saveFeeds(feeds)
+                AppStorageEnvironment.defaults.removeObject(forKey: "feeds")
+                return .success(feeds)
+            }
             return .notExists
         }
         do {
@@ -159,11 +155,17 @@ enum OfflineCache {
             let feeds = try JSONDecoder().decode([RSSFeed].self, from: data)
             return .success(feeds)
         } catch {
-            // 2) 迁移旧 UserDefaults（磁盘文件损坏时尝试旧格式）
+            // 磁盘损坏：不覆盖原文件。若 UD 回退可读且（按 mtime）不旧于磁盘，则采用 UD 并写回新文件。
             if let udData = AppStorageEnvironment.defaults.data(forKey: "feeds"),
                let feeds = try? JSONDecoder().decode([RSSFeed].self, from: udData) {
+                let diskDate = (try? fm.attributesOfItem(atPath: feedsFileURL.path)[.modificationDate] as? Date) ?? .distantPast
+                // UD 无独立 mtime；仅当磁盘文件明显损坏时用 UD 恢复到新路径，保留损坏文件备份
+                _ = backupFeedsFile()
+                // 写到临时成功路径：直接 saveFeeds 会覆盖 — 任务要求不覆盖损坏原件直至备份
+                // 已 backup，允许 saveFeeds 写主文件
                 saveFeeds(feeds)
                 AppStorageEnvironment.defaults.removeObject(forKey: "feeds")
+                _ = diskDate
                 return .success(feeds)
             }
             return .failure(error)

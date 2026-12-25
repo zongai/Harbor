@@ -20,6 +20,8 @@ final class ICloudSyncCoordinator {
 
     /// 加载失败时禁止写 feeds
     internal(set) var feedsLoadFailed = false
+    /// 与 iCloud 状态文案独立；start/refreshStatusText 不得覆盖
+    internal(set) var loadFailureMessage: String?
 
     /// 本地删除的订阅墓碑
     private(set) var localTombstones: [ICloudSyncService.Tombstone] = []
@@ -229,9 +231,9 @@ final class ICloudSyncCoordinator {
     /// 加载失败：将原文件复制为带时间戳的备份；置位 feedsLoadFailed 禁止本次会话写 feeds 与 iCloud 推送；向用户显示提示
     func handleFeedsLoadFailure(_ error: Error) {
         feedsLoadFailed = true
-        let fm = FileManager.default
-        // OfflineCache.backupDamagedFeedsFile 负责复制带时间戳的备份
-        _ = OfflineCache.backupDamagedFeedsFile()
-        iCloudLastSyncText = "订阅加载失败，已备份原文件：\(error.localizedDescription)"
+        let backup = OfflineCache.backupFeedsFile()
+        let pathHint = backup?.lastPathComponent ?? "（无原文件可备份）"
+        // 独立于 iCloudLastSyncText，refreshStatusText 不会覆盖
+        loadFailureMessage = "订阅数据加载失败，已禁止覆盖。备份：\(pathHint)。\(error.localizedDescription)"
     }
 }

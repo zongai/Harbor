@@ -25,13 +25,32 @@ enum FeedRepository {
 
     // MARK: Groups
 
-    static func loadGroups() -> [FeedGroup] {
-        guard let data = AppStorageEnvironment.defaults.data(forKey: groupsKey),
-              let decoded = try? JSONDecoder().decode([FeedGroup].self, from: data) else {
-            return []
+    static func loadGroups() -> GroupsLoadResult {
+        guard let data = AppStorageEnvironment.defaults.data(forKey: groupsKey) else {
+            return .notExists
         }
-        return decoded
+        do {
+            let groups = try JSONDecoder().decode([FeedGroup].self, from: data)
+            return .success(groups)
+        } catch {
+            return .failure(error, raw: data)
+        }
     }
+
+    enum GroupsLoadResult {
+        case notExists
+        case success([FeedGroup])
+        case failure(Error, raw: Data)
+    }
+
+    /// 兼容旧调用：失败时返回空且不区分（请改用 loadGroups 结果枚举）
+    static func loadGroupsOrEmpty() -> [FeedGroup] {
+        switch loadGroups() {
+        case .notExists, .failure: return []
+        case .success(let g): return g
+        }
+    }
+
 
     static func saveGroups(_ groups: [FeedGroup]) {
         if let data = try? JSONEncoder().encode(groups) {

@@ -13,6 +13,15 @@ class AppStore: AIService.Runtime {
         get { iCloudSyncCoordinator.feedsLoadFailed }
         set { iCloudSyncCoordinator.feedsLoadFailed = newValue }
     }
+
+    /// 持久化加载失败提示（与 iCloud 状态文案独立）
+    var loadFailureMessage: String? {
+        get { iCloudSyncCoordinator.loadFailureMessage }
+        set { iCloudSyncCoordinator.loadFailureMessage = newValue }
+    }
+
+    /// 分组解码失败时禁止写回
+    private(set) var groupsLoadFailed = false
     var collapsedGroupIDs: Set<UUID> = []
     var isUngroupedCollapsed: Bool = false
     var selectedFeedID: UUID?
@@ -1195,7 +1204,7 @@ class AppStore: AIService.Runtime {
                 ))
             }
         }
-        FeedRepository.saveGroups(groups)
+        if !groupsLoadFailed { FeedRepository.saveGroups(groups) }
 
         let groupIDByName = Dictionary(uniqueKeysWithValues: groups.map { ($0.name, $0.id) })
         var touched = false
@@ -3331,7 +3340,7 @@ class AppStore: AIService.Runtime {
     func setGroupSummaryPreset(_ groupID: UUID, presetID: String) {
         guard let idx = groups.firstIndex(where: { $0.id == groupID }) else { return }
         groups[idx].summaryPromptPresetID = presetID.isEmpty ? SummaryPromptPreset.globalID : presetID
-        FeedRepository.saveGroups(groups)
+        if !groupsLoadFailed { FeedRepository.saveGroups(groups) }
         saveToStorage()
     }
 
@@ -3358,7 +3367,7 @@ class AppStore: AIService.Runtime {
         for i in groups.indices where groups[i].summaryPromptPresetID == id {
             groups[i].summaryPromptPresetID = SummaryPromptPreset.globalID
         }
-        FeedRepository.saveGroups(groups)
+        if !groupsLoadFailed { FeedRepository.saveGroups(groups) }
         persistSettings()
         saveToStorage()
     }
@@ -4037,7 +4046,7 @@ class AppStore: AIService.Runtime {
         PersistenceQueue.shared.sync {
             FeedRepository.saveFeeds(feeds)
         }
-        FeedRepository.saveGroups(groups)
+        if !groupsLoadFailed { FeedRepository.saveGroups(groups) }
         persistCollapsedGroups()
         articleStateCoordinator.persistReadLinks()
         articleStateCoordinator.persistFavoriteLinks()
@@ -4057,7 +4066,22 @@ class AppStore: AIService.Runtime {
             handleFeedsLoadFailure(error)
             feeds = []  // 不覆盖原文件，内存中置空以避免崩溃
         }
-        groups = FeedRepository.loadGroups()
+        switch FeedRepository.loadGroups() {
+        case .notExists:
+            groups = []
+        case .success(let g):
+            groups = g
+        case .failure(let error, let raw):
+            // 备份原始 bytes，禁止本会话 saveGroups 覆盖
+            groupsLoadFailed = true
+            let backupDir = AppStorageEnvironment.fileRoot
+            let backup = backupDir.appendingPathComponent("groups_failed_\(Int(Date().timeIntervalSince1970)).json")
+            try? raw.write(to: backup, options: [.atomic])
+            let path = backup.lastPathComponent
+            let base = loadFailureMessage.map { $0 + "\n" } ?? ""
+            loadFailureMessage = base + "分组数据加载失败，已备份 \(path)：\(error.localizedDescription)"
+            groups = []
+        }
         loadCollapsedGroups()
         articleStateCoordinator.loadReadLinks()
         articleStateCoordinator.loadFavoriteLinks()
