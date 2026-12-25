@@ -165,7 +165,7 @@ struct ArticleReaderView: View {
                         } else if fullContentError != nil {
                             Text("·")
                                 .foregroundStyle(theme.muted.opacity(0.45))
-                            Text("仅摘要)
+                            Text("仅摘要")
                                 .font(AppTypography.articleMeta(size: max(11, store.readerTitleFontSize - 13)))
                                 .foregroundStyle(.orange)
                         }
@@ -249,7 +249,7 @@ struct ArticleReaderView: View {
                         HStack(spacing: AppSpacing.xs) {
                             Image(systemName: "arrow.down.doc")
                                 .font(.system(size: 14, weight: .medium))
-                            Text("RSS 仅为摘要，点击获取全文)
+                            Text("RSS 仅为摘要，点击获取全文")
                                 .font(AppTypography.label())
                             Spacer()
                             Image(systemName: "chevron.right")
@@ -293,7 +293,7 @@ struct ArticleReaderView: View {
                         goNextArticle()
                     } label: {
                         HStack(spacing: AppSpacing.sm) {
-                            Text("下一篇)
+                            Text("下一篇")
                                 .font(AppTypography.label())
                                 .foregroundStyle(theme.accent)
                             Image(systemName: "chevron.right")
@@ -309,8 +309,8 @@ struct ArticleReaderView: View {
                     }
                     .buttonStyle(.plain)
                     .padding(.horizontal, AppLayout.readingHorizontalPadding)
-                    .accessibilityLabel("下一篇文章)
-                    .accessibilityHint("跳转到当前订阅源的下一篇文章)
+                    .accessibilityLabel("下一篇文章")
+                    .accessibilityHint("跳转到当前订阅源的下一篇文章")
                 }
             }
             // 整页内容随文章 id 重建，避免沿用上一篇的 contentOffset
@@ -445,7 +445,7 @@ struct ArticleReaderView: View {
                 Button {
                     store.toggleFavorite(currentArticle)
                 } label: {
-                    Label(currentArticle.isFavorite ? "已收藏 : "收藏",
+                    Label(currentArticle.isFavorite ? "已收藏" : "收藏",
                           systemImage: currentArticle.isFavorite ? "star.fill" : "star")
                 }
                 .labelStyle(.iconOnly)
@@ -470,7 +470,7 @@ struct ArticleReaderView: View {
                             }
                             let readyEngines = TranslationEngine.allCases.filter { store.isTranslationEngineReady($0) }
                             if !readyEngines.isEmpty {
-                                Section("选择翻译引擎) {
+                                Section("选择翻译引擎") {
                                     ForEach(readyEngines, id: \.self) { engine in
                                         Button {
                                             Task { await retranslate(using: engine) }
@@ -487,17 +487,17 @@ struct ArticleReaderView: View {
                             Task { await toggleTranslation() }
                         }
                         .labelStyle(.iconOnly)
-                        .accessibilityHint("轻点切换原文/译文；长按可重新翻译或选择翻译引擎)
+                        .accessibilityHint("轻点切换原文/译文；长按可重新翻译或选择翻译引擎")
                     } else {
                         Menu {
                             Button {
                                 Task { await toggleTranslation() }
                             } label: {
-                                Label("翻译（自动选择, systemImage: "translate")
+                                Label("翻译（自动选择引擎）", systemImage: "translate")
                             }
                             let readyEngines = TranslationEngine.allCases.filter { store.isTranslationEngineReady($0) }
                             if !readyEngines.isEmpty {
-                                Section("选择翻译引擎) {
+                                Section("选择翻译引擎") {
                                     ForEach(readyEngines, id: \.self) { engine in
                                         Button {
                                             Task { await retranslate(using: engine) }
@@ -511,7 +511,7 @@ struct ArticleReaderView: View {
                             Label("翻译", systemImage: "translate")
                         }
                         .labelStyle(.iconOnly)
-                        .accessibilityHint("翻译正文，可选择翻译引擎)
+                        .accessibilityHint("翻译正文，可选择翻译引擎")
                     }
                 }
             }
@@ -701,7 +701,7 @@ struct ArticleReaderView: View {
                 || err.localizedCaseInsensitiveContains("人机验证")
             VStack(alignment: .leading, spacing: AppSpacing.xs) {
                 Label(
-                    isCF ? "需要浏览器验证 · 当前仅摘要 : "全文抓取失败 · 当前仅摘要,
+                    isCF ? "需要浏览器验证 · 当前仅摘要" : "全文抓取失败 · 当前仅摘要",
                     systemImage: isCF ? "lock.shield.fill" : "exclamationmark.triangle.fill"
                 )
                 .font(AppTypography.label())
@@ -757,7 +757,7 @@ struct ArticleReaderView: View {
     /// - Parameter force: 用户再次点击时为 true，跳过本地缓存重新抓取
     private func fetchFullContent(silent: Bool = false, force: Bool = false) async {
         guard fullContentAllowed else {
-            if !silent { fullContentError = "该订阅源已关闭全文获取 }
+            if !silent { fullContentError = "该订阅源已关闭全文获取" }
             return
         }
         // 自动：仅当已确认全文且正文足够长时跳过；勿用「摘要够长」代替成功抓取
@@ -768,7 +768,7 @@ struct ArticleReaderView: View {
         fullContentError = nil
         isFetchingFull = true
         if !silent {
-            fullContentHint = force ? "正在重新获取全文… : "正在获取全文…
+            fullContentHint = force ? "正在重新获取全文…" : "正在获取全文…"
         }
         do {
             // 静默自动抓取也勿复用可能只是 RSS 摘要的本地缓存
@@ -925,7 +925,7 @@ struct ArticleReaderView: View {
             return
         }
         // 尚无译文 → 按引擎链翻译
-        await performBodyTranslation(excluding: [], progressLabel: "正在翻译…)
+        await performBodyTranslation(excluding: [], progressLabel: "正在翻译…")
     }
 
     /// 重新翻译：普通模式重跑引擎链；高质量 = 机器初译 + AI 对照原文审校
@@ -940,7 +940,7 @@ struct ArticleReaderView: View {
         if preferHigherQuality {
             await performBodyTranslationWithAIRefinement()
         } else {
-            await performBodyTranslation(excluding: [], progressLabel: "正在重新翻译…)
+            await performBodyTranslation(excluding: [], progressLabel: "正在重新翻译…")
         }
     }
 
@@ -948,7 +948,7 @@ struct ArticleReaderView: View {
     private func performBodyTranslationWithAIRefinement() async {
         translationError = nil
         isTranslating = true
-        translationProgress = "正在初译…
+        translationProgress = "正在初译…"
         do {
             let titleTask = Task { () -> String? in
                 let t = currentArticle.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -961,7 +961,7 @@ struct ArticleReaderView: View {
                 return (try? await store.refineTranslation(source: t, initial: draft)) ?? draft
             }
             let media = HTMLUtils.extractMediaForTranslation(currentArticle.content)
-            translationProgress = "正在初译 → AI 审校…
+            translationProgress = "正在初译 → AI 审校…"
             let result = try await store.translateLongTextWithAIRefinement(media.text, maxChunkChars: 1600)
             let restored = HTMLUtils.restoreMediaAfterTranslation(
                 result, images: media.images, tables: media.tables
@@ -1003,7 +1003,7 @@ struct ArticleReaderView: View {
         store.updateArticle(cleared)
         showTranslated = false
         let excluding = Set(TranslationEngine.allCases.filter { $0 != engine })
-        await performBodyTranslation(excluding: excluding, progressLabel: "正在用 \(engine.rawValue) 翻译…)
+        await performBodyTranslation(excluding: excluding, progressLabel: "正在用 \(engine.rawValue) 翻译…")
     }
 
     private func performBodyTranslation(
@@ -1015,7 +1015,7 @@ struct ArticleReaderView: View {
         let hintEngine = store.effectiveTranslationChain()
             .filter { !excluding.contains($0) && store.isTranslationEngineReady($0) }
             .first
-        translationProgress = hintEngine.map { "\(progressLabel)（\($0.rawValue)） } ?? progressLabel
+        translationProgress = hintEngine.map { "\(progressLabel)（\($0.rawValue)）" } ?? progressLabel
         do {
             let titleTask = Task { () -> String? in
                 let t = currentArticle.title.trimmingCharacters(in: .whitespacesAndNewlines)

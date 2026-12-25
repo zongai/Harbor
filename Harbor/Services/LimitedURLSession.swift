@@ -1,19 +1,5 @@
 import Foundation
 
-/// 响应大小上限配置（不受信内容请求）
-enum ResponseSizeLimit {
-    /// 正文抓取：5 MiB
-    static let fullContent: Int64 = 5 * 1024 * 1024
-    /// Feed XML：2 MiB
-    static let feedXML: Int64 = 2 * 1024 * 1024
-    /// 评论：1 MiB
-    static let comments: Int64 = 1 * 1024 * 1024
-    /// 图片预取：2 MiB
-    static let imagePrefetch: Int64 = 2 * 1024 * 1024
-    /// EPUB 下载：50 MiB（带大量插图的正常电子书）
-    static let epubDownload: Int64 = 50 * 1024 * 1024
-}
-
 /// 同时处理重定向校验与响应大小流式检查的委托
 final class RedirectAndSizeDelegate: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate {
 
