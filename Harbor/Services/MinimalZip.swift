@@ -148,6 +148,9 @@ enum MinimalZip {
                     throw BookImportError.unzipFailed("deflate 长度无效：\(name)")
                 }
                 let compressed = data.subdata(in: localDataStart..<(localDataStart + compSize))
+                if uncompSize > maxEntryUncompressedSize {
+                    throw BookImportError.unzipFailed("声明解压大小超限")
+                }
                 payload = try inflateRaw(compressed, expected: uncompSize)
             } else {
                 throw BookImportError.unzipFailed("不支持的压缩方式 \(method)（\(name)）")
@@ -211,6 +214,9 @@ enum MinimalZip {
                     throw BookImportError.unzipFailed("deflate 长度无效：\(name)")
                 }
                 let compressed = data.subdata(in: dataStart..<(dataStart + compSize))
+                if uncompSize > maxEntryUncompressedSize {
+                    throw BookImportError.unzipFailed("声明解压大小超限")
+                }
                 payload = try inflateRaw(compressed, expected: uncompSize)
                 offset = dataStart + compSize
             } else {
@@ -341,6 +347,14 @@ enum MinimalZip {
                 }
                 if produced > 0 {
                     output.append(outBuffer, count: produced)
+                }
+                // 解压中途检查单条目上限，防止声明大小为 0/伪造的解压炸弹
+                if output.count > maxEntryUncompressedSize {
+                    throw BookImportError.unzipFailed("inflate 单条目超限（> \(maxEntryUncompressedSize / 1024 / 1024) MiB）")
+                }
+                if expected > 0, expected <= maxEntryUncompressedSize, output.count > expected + 64 * 1024 {
+                    // 实际输出远超声明大小时也中止
+                    throw BookImportError.unzipFailed("inflate 输出远超声明大小")
                 }
                 if status == Z_STREAM_END { break }
                 if status != Z_OK && status != Z_BUF_ERROR {

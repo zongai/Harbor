@@ -531,24 +531,23 @@ class AppStore: AIService.Runtime {
     private(set) var articleContentCoordinator: ArticleContentCoordinator!
 
     init() {
-        loadFromStorage()
-        // 测试环境下跳过有副作用的启动任务（iCloud 观察、seed 数据写入等）
-        // 通过 XCTestConfigurationFilePath 环境变量识别（任务 01 允许的唯一业务代码改动）
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
-            iCloudSyncCoordinator = ICloudSyncCoordinator(store: self)
-            articleContentCoordinator = ArticleContentCoordinator(store: self)
-            feedRefreshCoordinator = FeedRefreshCoordinator(store: self)
-            aiChatCoordinator = AIChatCoordinator(store: self)
-            cacheMaintenanceCoordinator = CacheMaintenanceCoordinator(store: self)
-        articleStateCoordinator = ArticleStateCoordinator(store: self)
-            return
-        }
+        // 协调器必须在 loadFromStorage 之前创建：loadFromStorage 会访问
+        // articleStateCoordinator / cacheMaintenanceCoordinator / iCloudSyncCoordinator。
         iCloudSyncCoordinator = ICloudSyncCoordinator(store: self)
         articleContentCoordinator = ArticleContentCoordinator(store: self)
         feedRefreshCoordinator = FeedRefreshCoordinator(store: self)
         aiChatCoordinator = AIChatCoordinator(store: self)
         cacheMaintenanceCoordinator = CacheMaintenanceCoordinator(store: self)
         articleStateCoordinator = ArticleStateCoordinator(store: self)
+
+        loadFromStorage()
+
+        // 测试环境下跳过有副作用的启动任务（iCloud 观察、seed 数据写入等）
+        // 通过 XCTestConfigurationFilePath 环境变量识别（任务 01 允许的唯一业务代码改动）
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
+            return
+        }
+
         iCloudSyncCoordinator.start()
         _ = applyArticleBlacklist()
         if feeds.isEmpty { seedSampleData() }
