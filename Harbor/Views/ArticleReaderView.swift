@@ -37,10 +37,6 @@ struct ArticleReaderView: View {
     @State private var displayProgress: Double = 0
     /// 横向滑动表格时为 true，避免误触发左右换篇
     @State private var suppressArticleSwipe = false
-    /// 格式设置面板（底部 sheet）
-    @State private var showFormatSheet = false
-    /// 下一篇按钮是否显示（读到末尾）
-    @State private var showNextArticleButton = false
 
     /// 与当前阅读主题一致的状态栏/导航栏配色，保证时间与信号图标清晰可见
     private var readerStatusBarScheme: ColorScheme {
@@ -51,12 +47,6 @@ struct ArticleReaderView: View {
         if store.colorTheme.prefersDarkChrome { return .dark }
         return scheme
     }
-
-    /// 段落锚点 ID 前缀，与 ArticleContentView 中的段落视图 .id 对齐
-    private func paragraphAnchor(_ index: Int) -> String { "para-\(index)" }
-
-    /// 上次已保存的阅读位置（段落索引 + 段内偏移），用于“回到开头”对比
-    @State private var savedReaderPosition: ReaderPosition = .zero
 
     private var activeID: UUID { currentID ?? article.id }
 
@@ -121,7 +111,7 @@ struct ArticleReaderView: View {
             VStack(alignment: .leading, spacing: 0) {
                 Color.clear.frame(height: 0).id("readerTop")
 
-                // MARK: Editorial header · category → title → meta
+                // MARK: Editorial header — category → title → meta
                 VStack(alignment: .leading, spacing: AppSpacing.md) {
                     // Category / source (quiet label above the title)
                     Text(currentArticle.feedTitle.uppercased())
@@ -149,7 +139,7 @@ struct ArticleReaderView: View {
                         }
                     }
 
-                    // Metadata · 时间 / 全文 左对齐；翻译中或译文来源靠右
+                    // Metadata — 时间 / 全文 左对齐；翻译中或译文来源靠右
                     HStack(alignment: .center, spacing: AppSpacing.xs) {
                         if !currentArticle.relativeTime.isEmpty {
                             Text(currentArticle.relativeTime)
@@ -286,37 +276,11 @@ struct ArticleReaderView: View {
                 .padding(.top, AppSpacing.xl)
                 .padding(.bottom, 72)
                 .readingColumn()
-
-                // 文末“下一篇”按钮
-                if showNextArticleButton {
-                    Button {
-                        goNextArticle()
-                    } label: {
-                        HStack(spacing: AppSpacing.sm) {
-                            Text("下一篇")
-                                .font(AppTypography.label())
-                                .foregroundStyle(theme.accent)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(theme.accent)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, AppSpacing.md)
-                        .background(
-                            RoundedRectangle(cornerRadius: AppRadius.md, style: .continuous)
-                                .fill(theme.surface.opacity(0.6))
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, AppLayout.readingHorizontalPadding)
-                    .accessibilityLabel("下一篇文章")
-                    .accessibilityHint("跳转到当前订阅源的下一篇文章")
-                }
             }
             // 整页内容随文章 id 重建，避免沿用上一篇的 contentOffset
             .id(activeID)
         }
-        // 工具栏显隐动画不要传到滚动内容，否则标题/段落会短暂叠在一起
+        // 工具栏显隐动画不要传到滚动内容，否则标题/段落会短暂叠字
         .transaction { $0.animation = nil }
         .background(theme.background)
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
@@ -324,7 +288,7 @@ struct ArticleReaderView: View {
             geometry.contentOffset.y
         } action: { oldY, newY in
             let delta = newY - oldY
-            // 更大阈值；showChrome 仍会触发 toolbar，但避免与进度高度 State 叠加
+            // 更大阈值；showChrome 仍会触发 toolbar，但避免与进度/高度 State 叠加
             if newY > 56, delta > 6 {
                 if showChrome { showChrome = false }
             } else if delta < -6 || newY < 16 {
@@ -380,7 +344,7 @@ struct ArticleReaderView: View {
         // 隐藏导航栏时仍在状态栏区域盖一层主题底色；chrome 可见时显示细阅读进度
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
-                // 导航栏隐藏时盖住状态栏区域，避免正文「透」到时间旁
+                // 导航栏隐藏时盖住状态栏区域，避免正文「透」到时间上
                 if !showChrome {
                     theme.background
                         .frame(height: 0)
@@ -389,7 +353,7 @@ struct ArticleReaderView: View {
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
-                // Editorial reading progress · 1pt hairline under chrome
+                // Editorial reading progress — 1pt hairline under chrome
                 if showChrome, displayProgress > 0.02 {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
@@ -406,7 +370,7 @@ struct ArticleReaderView: View {
                     .animation(AppMotion.optional(AppMotion.progress, reduceMotion: reduceMotion), value: displayProgress)
                 }
             }
-            // 仅遮罩进度参与 chrome 动画
+            // 仅遮罩/进度参与 chrome 动画
             .animation(AppMotion.optional(AppMotion.chrome, reduceMotion: reduceMotion), value: showChrome)
         }
         // 换篇：明显水平滑动；表格横向滚动时 suppressArticleSwipe 为 true 则忽略
@@ -470,7 +434,7 @@ struct ArticleReaderView: View {
                             }
                             let readyEngines = TranslationEngine.allCases.filter { store.isTranslationEngineReady($0) }
                             if !readyEngines.isEmpty {
-                                Section("选择翻译引擎") {
+                                Section("选择翻译源") {
                                     ForEach(readyEngines, id: \.self) { engine in
                                         Button {
                                             Task { await retranslate(using: engine) }
@@ -487,17 +451,17 @@ struct ArticleReaderView: View {
                             Task { await toggleTranslation() }
                         }
                         .labelStyle(.iconOnly)
-                        .accessibilityHint("轻点切换原文/译文；长按可重新翻译或选择翻译引擎")
+                        .accessibilityHint("轻点切换原文/译文；长按可重新翻译或选择翻译源")
                     } else {
                         Menu {
                             Button {
                                 Task { await toggleTranslation() }
                             } label: {
-                                Label("翻译（自动选择引擎）", systemImage: "translate")
+                                Label("翻译（自动选择）", systemImage: "translate")
                             }
                             let readyEngines = TranslationEngine.allCases.filter { store.isTranslationEngineReady($0) }
                             if !readyEngines.isEmpty {
-                                Section("选择翻译引擎") {
+                                Section("选择翻译源") {
                                     ForEach(readyEngines, id: \.self) { engine in
                                         Button {
                                             Task { await retranslate(using: engine) }
@@ -511,18 +475,18 @@ struct ArticleReaderView: View {
                             Label("翻译", systemImage: "translate")
                         }
                         .labelStyle(.iconOnly)
-                        .accessibilityHint("翻译正文，可选择翻译引擎")
+                        .accessibilityHint("翻译正文，可选择翻译源")
                     }
                 }
             }
 
-            // Secondary actions · overflow menu (editorial, less chrome)
+            // Secondary actions → overflow menu (editorial, less chrome)
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     if fullContentAllowed {
                         let hasSubstantialBody = HTMLUtils.stripTags(currentArticle.content).count >= 400
                         Button {
-                            // 已有全文时再次点按强制重新抓取
+                            // 已有全文时再次点击 → 强制重新抓取
                             Task { await fetchFullContent(force: hasSubstantialBody) }
                         } label: {
                             Label(
@@ -575,13 +539,6 @@ struct ArticleReaderView: View {
                             Label("分享链接", systemImage: "square.and.arrow.up")
                         }
                     }
-
-                    // 排版设置（格式面板）
-                    Button {
-                        showFormatSheet = true
-                    } label: {
-                        Label("排版", systemImage: "textformat")
-                    }
                 } label: {
                     if isFetchingFull || isGeneratingSummary || tts.isLoading {
                         ProgressView().scaleEffect(0.75)
@@ -625,7 +582,7 @@ struct ArticleReaderView: View {
             } else if let t = currentArticle.translatedTitle, !t.isEmpty {
                 showTranslated = true
             }
-            // 全文自动抓取与自动翻译统一在 .task(id:) 串行处理，避免抓取过程中翻译摘要
+            // 全文自动抓取与自动翻译统一由 .task(id:) 串行处理，避免抓取过程中翻译摘要
         }
         .onChange(of: activeID) { _, _ in
             // 左滑/右滑换篇后回到文章开头
@@ -777,14 +734,14 @@ struct ArticleReaderView: View {
             showTranslated = false
             translatedContent = nil
             let n = HTMLUtils.stripTags(updated.content).count
-            fullContentHint = silent ? nil : (force ? "已重新获取（约\(n) 字）" : "已获取全文（约\(n) 字）")
+            fullContentHint = silent ? nil : (force ? "已重新获取（约 \(n) 字）" : "已获取全文（约 \(n) 字）")
             // 全文完成后再自动翻译（抓取过程中不翻译）
             isFetchingFull = false
             await autoTranslateBodyIfNeeded()
             if !silent {
                 try? await Task.sleep(nanoseconds: 2_500_000_000)
                 if let hint = fullContentHint,
-                   hint.contains("已获取) || hint.contains("已重新获取) {
+                   hint.contains("已获取") || hint.contains("已重新获取") {
                     fullContentHint = nil
                 }
             }
@@ -802,7 +759,7 @@ struct ArticleReaderView: View {
     }
 
     /// 源开启自动翻译时：打开阅读页自动译正文（已有译文则直接显示）。
-    /// 不依赖标题是否已译：列表可能已译标题，正文仍需在打开时翻译…
+    /// 不依赖标题是否已译：列表可能已译标题，正文仍需在打开时翻译。
     /// 全文抓取进行中不翻译。
     private func autoTranslateBodyIfNeeded() async {
         guard !isFetchingFull else { return }
@@ -810,7 +767,7 @@ struct ArticleReaderView: View {
         guard feed?.autoTranslateEnabled == true else { return }
         guard !isTranslating else { return }
 
-        // 已有正文译文：直接显示（标题是否已译无关）。
+        // 已有正文译文：直接显示（标题是否已译无关）
         if let cached = currentArticle.translatedContent, !cached.isEmpty {
             translatedContent = cached
             showTranslated = true
@@ -826,7 +783,7 @@ struct ArticleReaderView: View {
             // 正文已是目标语言：不请求翻译
             return
         }
-        // 内容过短则只译标题（若尚未译）。
+        // 内容过短则只译标题（若尚未译）
         if sample.count < 20 {
             if currentArticle.translatedTitle == nil {
                 await translateTitleIfNeeded()
@@ -838,7 +795,7 @@ struct ArticleReaderView: View {
         await translateBodyForAuto()
     }
 
-    /// 自动翻译正文（不切换「已显示译文」时的关闭逻辑；供 autoTranslateBodyIfNeeded 使用）。
+    /// 自动翻译正文（不切换「已显示译文」时的关闭逻辑；供 autoTranslateBodyIfNeeded 使用）
     private func translateBodyForAuto() async {
         if let cached = currentArticle.translatedContent, !cached.isEmpty {
             translatedContent = cached
@@ -848,7 +805,7 @@ struct ArticleReaderView: View {
         translationError = nil
         isTranslating = true
         let hint = store.effectiveTranslationChain().first(where: { store.isTranslationEngineReady($0) })
-        translationProgress = hint.map { "正在翻译…（\($0.rawValue)） } ?? "正在翻译…
+        translationProgress = hint.map { "正在翻译…（\($0.rawValue)）" } ?? "正在翻译…"
         do {
             let titleTask = Task { () -> String? in
                 if let existing = currentArticle.translatedTitle, !existing.isEmpty { return existing }
@@ -888,7 +845,7 @@ struct ArticleReaderView: View {
         isTranslating = false
     }
 
-    /// 译文拼回 HTML：表格与图片原样保留，其余包 <p>
+    /// 译文拼回 HTML：表格/图片原样保留，其余包 <p>
     private static func wrapTranslatedHTML(_ restored: String) -> String {
         let htmlResult = restored
             .components(separatedBy: "\n\n")
@@ -906,14 +863,14 @@ struct ArticleReaderView: View {
 
     /// 首次：执行翻译；之后：在原文 / 译文之间切换
     private func toggleTranslation() async {
-        // 已在看译文则回原文
+        // 已在看译文 → 回原文
         if showTranslated {
             showTranslated = false
             translationError = nil
             translationProgress = nil
             return
         }
-        // 已有译文（内存或持久化）则直接显示译文
+        // 已有译文（内存或持久化）→ 直接显示译文
         if let local = translatedContent, !local.isEmpty {
             showTranslated = true
             return
@@ -961,7 +918,7 @@ struct ArticleReaderView: View {
                 return (try? await store.refineTranslation(source: t, initial: draft)) ?? draft
             }
             let media = HTMLUtils.extractMediaForTranslation(currentArticle.content)
-            translationProgress = "正在初译 → AI 审校…"
+            translationProgress = "正在初译并 AI 审校…"
             let result = try await store.translateLongTextWithAIRefinement(media.text, maxChunkChars: 1600)
             let restored = HTMLUtils.restoreMediaAfterTranslation(
                 result, images: media.images, tables: media.tables
@@ -1110,7 +1067,7 @@ struct ArticleReaderView: View {
     }
 
     private func scrollReaderToTop(_ proxy: ScrollViewProxy) {
-        // 不用动画，减少与 toolbar/内容切换抢主线程导致 scrollTo 丢弃
+        // 不用动画，减少与 toolbar/内容切换抢主线程导致的 scrollTo 丢弃
         proxy.scrollTo("readerTop", anchor: .top)
         DispatchQueue.main.async {
             proxy.scrollTo("readerTop", anchor: .top)
@@ -1172,109 +1129,6 @@ struct ArticleReaderView: View {
         }
         isGeneratingSummary = false
     }
-
-    // MARK: - 格式设置面板（底部 sheet）
-
-    /// 排版面板：字号、主题、行高、字体，即时生效，复用现有设置项
-    private var formatSheet: some View {
-        NavigationStack {
-            Form {
-                Section("字号") {
-                    Slider(
-                        value: Binding(
-                            get: { store.fontSize },
-                            set: { store.fontSize = max(12, min(32, $0)) }
-                        ),
-                        in: 12...32,
-                        step: 1
-                    ) {
-                        Text("字号 \(Int(store.fontSize)) pt")
-                    }
-                }
-
-                Section("主题") {
-                    ForEach(ReadingTheme.allCases) { theme in
-                        Button {
-                            store.colorTheme = theme
-                        } label: {
-                            HStack(spacing: AppSpacing.sm) {
-                                ForEach(0..<theme.previewColors.count, id: \.self) { i in
-                                    Circle()
-                                        .fill(theme.previewColors[i])
-                                        .frame(width: 14, height: 14)
-                                        .overlay(Circle().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
-                                }
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(theme.displayName)
-                                        .font(AppTypography.body())
-                                        .foregroundStyle(theme.primaryText)
-                                    Text(theme.subtitle)
-                                        .font(AppTypography.caption())
-                                        .foregroundStyle(theme.secondaryText)
-                                }
-                                Spacer()
-                                if store.colorTheme == theme {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .foregroundStyle(theme.accent)
-                                }
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                Section("行高") {
-                    Slider(
-                        value: Binding(
-                            get: { store.settings.readerLineHeight },
-                            set: { store.settings.readerLineHeight = min(2.5, max(1.15, $0)) }
-                        ),
-                        in: 1.15...2.5,
-                        step: 0.05
-                    ) {
-                        Text("行高 \(String(format: "%.2f", store.settings.readerLineHeight))")
-                    }
-                }
-
-                Section("字体") {
-                    ForEach(AppFontFamily.allCases) { family in
-                        Button {
-                            store.appFontFamily = family
-                        } label: {
-                            HStack(spacing: AppSpacing.sm) {
-                                Text(family.displayName)
-                                    .font(AppTypography.body())
-                                Spacer()
-                                if store.appFontFamily == family {
-                                    Image(systemName: "checkmark")
-                                        .foregroundStyle(theme.accent)
-                                }
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-            .navigationTitle("排版设置")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { showFormatSheet = false }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-    }
-
-    /// 回到开头
-    private func scrollToTop() {
-        readProgressBox.progress = 0
-        readProgressBox.lastY = 0
-        displayProgress = 0
-    }
 }
 
 /// 滚动过程中的进度/尺寸缓存：用 class 避免写入触发 SwiftUI body 刷新
@@ -1284,4 +1138,3 @@ private final class ReaderScrollMetrics {
     var viewportHeight: CGFloat = 1
     var lastY: CGFloat = 0
 }
-
