@@ -1280,6 +1280,17 @@ enum TranslationCache {
         return dir.appendingPathComponent(fileName)
     }
 
+    private static func loadDiskTimed() -> [String: (value: String, at: Date)] {
+        let plain = loadDisk()
+        let now = Date()
+        var out: [String: (value: String, at: Date)] = [:]
+        out.reserveCapacity(plain.count)
+        for (k, v) in plain {
+            out[k] = (v, now)
+        }
+        return out
+    }
+
     private static func loadDisk() -> [String: String] {
         guard let data = try? Data(contentsOf: fileURL),
               let obj = try? JSONDecoder().decode([String: String].self, from: data) else {
