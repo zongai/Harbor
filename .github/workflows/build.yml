@@ -41,12 +41,20 @@ jobs:
       - name: Read app version
         id: ver
         run: |
+          # 营销版本默认用构建日 YYYY.MM.DD（Asia/Tokyo），写入 pbxproj 再编译
+          DATE=$(TZ=Asia/Tokyo date +%Y.%m.%d)
+          if grep -q 'MARKETING_VERSION = ' Harbor.xcodeproj/project.pbxproj; then
+            sed -i.bak -E "s/MARKETING_VERSION = [^;]+;/MARKETING_VERSION = ${DATE};/g" Harbor.xcodeproj/project.pbxproj
+            rm -f Harbor.xcodeproj/project.pbxproj.bak
+          fi
           MARKETING=$(grep -oE 'MARKETING_VERSION = [^;]+' Harbor.xcodeproj/project.pbxproj | head -1 | sed 's/.*= *//;s/"//g' | tr -d '[:space:]')
           BUILD=$(grep -oE 'CURRENT_PROJECT_VERSION = [^;]+' Harbor.xcodeproj/project.pbxproj | head -1 | sed 's/.*= *//;s/"//g' | tr -d '[:space:]')
-          if [ -z "$MARKETING" ]; then MARKETING="0.0"; fi
+          if [ -z "$MARKETING" ]; then MARKETING="$DATE"; fi
           if [ -z "$BUILD" ]; then BUILD="0"; fi
           MARKETING=$(echo "$MARKETING" | tr -cd 'A-Za-z0-9._-')
-          BUILD=$(echo "$BUILD" | tr -cd 'A-Za-z0-9._-')
+          BUILD=$(echo "$BUILD" | tr -cd '0-9')
+          # 展示用至少 3 位构建号：001、134
+          BUILD_PADDED=$(printf '%03d' "$BUILD" 2>/dev/null || echo "$BUILD")
           RUN="${{ github.run_number }}"
 
           # 默认分支构建：文件名附加 -main，与功能分支构建区分
@@ -60,11 +68,13 @@ jobs:
             fi
           fi
 
-          IPA_NAME="Harbor-${MARKETING}-${BUILD}-build${RUN}${NAME_SUFFIX}.ipa"
-          DISPLAY="v${MARKETING}-${BUILD}-build${RUN}"
-          ARTIFACT_NAME="Harbor-ipa-${MARKETING}-${BUILD}-build${RUN}${NAME_SUFFIX}"
+          # 版本形态：vYYYY.MM.DD.NNN（CI 另附 -build{run}）
+          DISPLAY="v${MARKETING}.${BUILD_PADDED}-build${RUN}"
+          IPA_NAME="Harbor-${MARKETING}.${BUILD_PADDED}-build${RUN}${NAME_SUFFIX}.ipa"
+          ARTIFACT_NAME="Harbor-ipa-${MARKETING}.${BUILD_PADDED}-build${RUN}${NAME_SUFFIX}"
           echo "version=${MARKETING}" >> "$GITHUB_OUTPUT"
           echo "build=${BUILD}" >> "$GITHUB_OUTPUT"
+          echo "build_padded=${BUILD_PADDED}" >> "$GITHUB_OUTPUT"
           echo "run=${RUN}" >> "$GITHUB_OUTPUT"
           echo "ipa_name=${IPA_NAME}" >> "$GITHUB_OUTPUT"
           echo "display=${DISPLAY}" >> "$GITHUB_OUTPUT"

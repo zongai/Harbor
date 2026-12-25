@@ -24,7 +24,9 @@
 - 触发构建：打并推送 `v*` 标签（见 `.github/workflows/build.yml`）；或 `workflow_dispatch`。
 - 触发后：**轮询 GitHub Actions 至完成**，默认向用户报告成功/失败与 Release / IPA 链接。
 - **构建成功后默认必须更新 SideStore**（见 §3）——用户无需再提醒。
-- CI 注入：`AppVersion.githubBuildNumber` 由 CI `sed` 写入 run_number；设置页展示 `v1.3-{build}-buildN`。
+- 版本形态：`MARKETING_VERSION` = 构建日 `YYYY.MM.DD`（CI 自动写入）；`CURRENT_PROJECT_VERSION` 递增整数。
+- 展示：`vYYYY.MM.DD.NNN`（构建号至少 3 位）；CI 为 `vYYYY.MM.DD.NNN-build{run}`。
+- CI 注入：`AppVersion.githubBuildNumber` 由 CI `sed` 写入 run_number。
 - IPA 命名：`Harbor-{MARKETING}-{BUILD}-build{N}[-main].ipa`。
 
 ---
@@ -44,7 +46,7 @@
   4. 轮询该 workflow 至完成；失败则查 token / 服务端并重试，不要只报「构建成功」却漏源。
 - 字段映射：
   - `file` = Release 资源名全文（含 `-main` 等后缀）
-  - `version` = `{MARKETING}.{BUILD}`（如 `1.3.129`）
+  - `version` = `{MARKETING}.{BUILD_PADDED}`（如 `2026.12.26.134`）
   - `versionDate` = 发布日 `YYYY-MM-DD`
   - `versionDescription` = 本批 CHANGELOG 用户可见摘要（一两句）
   - `size` = IPA 字节数（Release asset `size`）

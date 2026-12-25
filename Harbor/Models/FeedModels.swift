@@ -4,13 +4,22 @@ import Security
 // MARK: - App Version
 
 enum AppVersion {
-    /// 营销版本，如 1.3（MARKETING_VERSION）
+    /// 营销版本：日期 `YYYY.MM.DD`（MARKETING_VERSION）
     static var marketing: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2026.12.26"
     }
-    /// 工程构建号，如 10（CURRENT_PROJECT_VERSION）
+    /// 工程构建号（CURRENT_PROJECT_VERSION，递增整数）
     static var build: String {
-        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "32"
+        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
+    }
+    /// 展示用构建号：至少 3 位，如 001、134
+    static var buildPadded: String {
+        let digits = build.filter(\.isNumber)
+        if let n = Int(digits), n >= 0 {
+            return String(format: "%03d", n)
+        }
+        let pad = max(0, 3 - build.count)
+        return String(repeating: "0", count: pad) + build
     }
     /// CI 在编译前写入 run_number；本地为空字符串
     /// 勿改字面量格式，build.yml 依赖此行做 sed 替换
@@ -24,12 +33,13 @@ enum AppVersion {
         }
         return nil
     }
-    /// 展示：CI 为 v1.3-35-buildN；本地为 v1.3-35
+    /// 展示：`vYYYY.MM.DD.NNN`（如 v2026.12.26.134）；CI 附带 `-build{run}`
     static var display: String {
-        if let g = githubBuild {
-            return "v\(marketing)-\(build)-build\(g)"
+        let base = "v\(marketing).\(buildPadded)"
+        if let g = githubBuild, !g.isEmpty {
+            return "\(base)-build\(g)"
         }
-        return "v\(marketing)-\(build)"
+        return base
     }
 }
 

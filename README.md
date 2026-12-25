@@ -2,7 +2,7 @@
 
 **Harbor**（中文名：**观澜**）是原生 SwiftUI 实现的 iOS / iPadOS RSS 阅读器。支持 RSS 与 Atom，内置全文抓取、多引擎翻译、AI 摘要 / 解释 / 对话、Edge TTS 朗读、源分组、评论（Substack / HN / Engadget 等）与离线缓存。
 
-**版本**：Marketing **1.3**；Build 见 `CURRENT_PROJECT_VERSION`。CI 产物展示为 `v1.3-{build}-build{N}`。正式发行以 [Releases](https://github.com/zongai/Harbor/releases) 为准。
+**版本**：Marketing 为构建日 **`YYYY.MM.DD`**；Build 为 `CURRENT_PROJECT_VERSION`。展示为 `vYYYY.MM.DD.NNN`（CI 附 `-build{N}`）。正式发行以 [Releases](https://github.com/zongai/Harbor/releases) 为准。
 
 > **文档维护**：有意义的功能变更后，构建时默认同步更新 `README.md`（及按约定整理 `CHANGELOG.md`）。CI **不**自动回写文档。
 
@@ -121,9 +121,9 @@ Harbor/
 
 | 字段 | 来源 |
 |------|------|
-| Marketing（`CFBundleShortVersionString`） | `MARKETING_VERSION`，当前 **1.3** |
+| Marketing（`CFBundleShortVersionString`） | `MARKETING_VERSION`，日期 **`YYYY.MM.DD`**（CI 按构建日写入） |
 | Build（`CFBundleVersion`） | `CURRENT_PROJECT_VERSION`（随发布构建递增） |
-| CI 展示 | `v1.3-{build}-build{run_number}`（见设置页 / AppVersion） |
+| CI 展示 | `vYYYY.MM.DD.NNN-build{run_number}`（见设置页 / AppVersion） |
 
 正式功能以 **main** 与 GitHub Releases 为准。开发分支（如 `ui-redesign-experiment`）上的 UI/性能改动可能尚未并入正式 Release。
 
