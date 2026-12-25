@@ -16,8 +16,8 @@ enum ICloudSyncService {
     private static let maxFavoriteLinks = 2000
     /// KVS 总量上限，约 1 MB，预留余量
     private static let maxSnapshotSize = 900_000
-    /// 墓碑保留期限：7 天
-    private static let tombstoneRetentionDays: TimeInterval = 7 * 24 * 3600
+    /// 墓碑保留期限：30 天（与 F06 决定 D1 / SyncMetaStore 一致）
+    private static let tombstoneRetentionDays: TimeInterval = 30 * 24 * 3600
     /// feeds 最多上传数量
     private static let maxUploadFeeds = 500
 

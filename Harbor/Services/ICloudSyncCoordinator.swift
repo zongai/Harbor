@@ -146,7 +146,9 @@ final class ICloudSyncCoordinator {
     /// 应用云端快照 v2：纯函数合并，本机独有订阅不丢失，删除通过墓碑传播
     private func applySnapshotV2(_ snap: ICloudSyncService.SnapshotV2) {
         isApplyingICloud = true
+        SyncMetaStore.suppressRecording = true
         defer {
+            SyncMetaStore.suppressRecording = false
             isApplyingICloud = false
             ICloudSyncService.lastLocalPushAt = snap.updatedAt
             refreshStatusText()

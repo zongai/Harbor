@@ -794,11 +794,33 @@ class AppStore: AIService.Runtime {
         var f = feed
         f.sortOrder = (feeds.map(\.sortOrder).max() ?? -1) + 1
         feeds.append(f)
+        let key = Self.canonicalLink(f.url)
+        if !key.isEmpty {
+            SyncMetaStore.recordFeedUpsert(canonicalURL: key)
+        }
         saveToStorage()
     }
-    func deleteFeed(at offsets: IndexSet) { feeds.remove(atOffsets: offsets); saveToStorage() }
+    func deleteFeed(at offsets: IndexSet) {
+        let allowDelete = !(iCloudSyncCoordinator?.feedsLoadFailed ?? false)
+        let removed = offsets.compactMap { feeds.indices.contains($0) ? feeds[$0] : nil }
+        for f in removed {
+            let key = Self.canonicalLink(f.url)
+            if !key.isEmpty {
+                SyncMetaStore.recordFeedDeletion(canonicalURL: key, allowed: allowDelete)
+            }
+        }
+        feeds.remove(atOffsets: offsets)
+        saveToStorage()
+    }
 
     func deleteAllFeeds() {
+        let allowDelete = !(iCloudSyncCoordinator?.feedsLoadFailed ?? false)
+        for f in feeds {
+            let key = Self.canonicalLink(f.url)
+            if !key.isEmpty {
+                SyncMetaStore.recordFeedDeletion(canonicalURL: key, allowed: allowDelete)
+            }
+        }
         feeds = []
         saveToStorage()
     }
@@ -1562,7 +1584,9 @@ class AppStore: AIService.Runtime {
         guard !trimmed.isEmpty else { return }
         if groups.contains(where: { $0.name == trimmed }) { return }
         let order = (groups.map(\.sortOrder).max() ?? -1) + 1
-        groups.append(FeedGroup(name: trimmed, sortOrder: order))
+        let g = FeedGroup(name: trimmed, sortOrder: order)
+        groups.append(g)
+        SyncMetaStore.recordGroupUpsert(groupID: g.id, name: g.name)
         saveToStorage()
     }
 
@@ -1570,18 +1594,25 @@ class AppStore: AIService.Runtime {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let idx = groups.firstIndex(where: { $0.id == id }) else { return }
         groups[idx].name = trimmed
+        SyncMetaStore.recordGroupUpsert(groupID: id, name: trimmed)
         saveToStorage()
     }
 
     func deleteGroup(_ id: UUID) {
+        let allowDelete = !(iCloudSyncCoordinator?.feedsLoadFailed ?? false)
         for i in feeds.indices where feeds[i].groupID == id { feeds[i].groupID = nil }
         groups.removeAll { $0.id == id }
+        SyncMetaStore.recordGroupDeletion(groupID: id, allowed: allowDelete)
         saveToStorage()
     }
 
     func moveFeed(_ feedID: UUID, toGroup groupID: UUID?) {
         guard let idx = feeds.firstIndex(where: { $0.id == feedID }) else { return }
         feeds[idx].groupID = groupID
+        let key = Self.canonicalLink(feeds[idx].url)
+        if !key.isEmpty {
+            SyncMetaStore.recordFeedUpsert(canonicalURL: key)
+        }
         saveToStorage()
     }
 
@@ -3583,6 +3614,10 @@ class AppStore: AIService.Runtime {
             feed.articles[j].feedTitle = trimmed
         }
         feeds[idx] = feed
+        let key = Self.canonicalLink(feed.url)
+        if !key.isEmpty {
+            SyncMetaStore.recordFeedUpsert(canonicalURL: key)
+        }
         saveToStorage()
     }
 
@@ -3814,6 +3849,10 @@ class AppStore: AIService.Runtime {
                         groups.append(g); feed.groupID = g.id
                     }
                 }
+                if let gname = item.groupName, !gname.isEmpty, let gid = feed.groupID {
+                    SyncMetaStore.recordGroupUpsert(groupID: gid, name: gname)
+                }
+                SyncMetaStore.recordFeedUpsert(canonicalURL: key)
                 feeds.append(feed); added += 1
             }
             if added > 0 { saveToStorage() }
@@ -3828,6 +3867,9 @@ class AppStore: AIService.Runtime {
             var feed = RSSFeed(title: title, url: link)
             feed.fetchCommentsEnabled = CommentFetcher.shouldAutoEnableComments(feedURL: link)
             feeds.append(feed)
+            if !url.isEmpty {
+                SyncMetaStore.recordFeedUpsert(canonicalURL: url)
+            }
             saveToStorage()
             return SubscriptionImportResult(added: 1, skipped: 0, kind: "rss")
         }

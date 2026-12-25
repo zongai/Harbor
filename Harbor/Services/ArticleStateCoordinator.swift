@@ -60,25 +60,37 @@ final class ArticleStateCoordinator {
     func rememberReadLink(_ link: String) {
         let key = AppStore.canonicalLink(link)
         guard !key.isEmpty else { return }
-        if readLinks.insert(key).inserted { persistReadLinks() }
+        if readLinks.insert(key).inserted {
+            persistReadLinks()
+            SyncMetaStore.recordReadState(canonicalLink: key, value: true)
+        }
     }
 
     func forgetReadLink(_ link: String) {
         let key = AppStore.canonicalLink(link)
         guard !key.isEmpty else { return }
-        if readLinks.remove(key) != nil { persistReadLinks() }
+        if readLinks.remove(key) != nil {
+            persistReadLinks()
+            SyncMetaStore.recordReadState(canonicalLink: key, value: false)
+        }
     }
 
     func rememberFavoriteLink(_ link: String) {
         let key = AppStore.canonicalLink(link)
         guard !key.isEmpty else { return }
-        if favoriteLinks.insert(key).inserted { persistFavoriteLinks() }
+        if favoriteLinks.insert(key).inserted {
+            persistFavoriteLinks()
+            SyncMetaStore.recordFavoriteState(canonicalLink: key, value: true)
+        }
     }
 
     func forgetFavoriteLink(_ link: String) {
         let key = AppStore.canonicalLink(link)
         guard !key.isEmpty else { return }
-        if favoriteLinks.remove(key) != nil { persistFavoriteLinks() }
+        if favoriteLinks.remove(key) != nil {
+            persistFavoriteLinks()
+            SyncMetaStore.recordFavoriteState(canonicalLink: key, value: false)
+        }
     }
 
     // MARK: - 启动恢复与重建
