@@ -158,8 +158,8 @@ final class ICloudSyncCoordinator {
             groups: store.groups,
             settingsData: nil,
             readLinks: Array(store.readArticleLinks),
-            favoriteLinks: Set(store.favoriteArticleLinks),
-            collapsedGroupIDs: store.collapsedGroupIDs,
+            favoriteLinks: Array(store.favoriteArticleLinks),
+            collapsedGroupIDs: Array(store.collapsedGroupIDs),
             isUngroupedCollapsed: store.isUngroupedCollapsed,
             tombstones: localTombstones
         )
@@ -230,13 +230,8 @@ final class ICloudSyncCoordinator {
     func handleFeedsLoadFailure(_ error: Error) {
         feedsLoadFailed = true
         let fm = FileManager.default
-        let damaged = OfflineCache.feedsFileURL
-        let ts = Int(Date().timeIntervalSince1970)
-        let backup = damaged.deletingLastPathComponent()
-            .appendingPathComponent("feeds_failed_\(ts).json", isDirectory: false)
-        if fm.fileExists(atPath: damaged.path) {
-            try? fm.copyItem(at: damaged, to: backup)
-        }
+        // OfflineCache.backupDamagedFeedsFile 负责复制带时间戳的备份
+        _ = OfflineCache.backupDamagedFeedsFile()
         iCloudLastSyncText = "订阅加载失败，已备份原文件：\(error.localizedDescription)"
     }
 }

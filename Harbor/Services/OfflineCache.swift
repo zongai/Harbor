@@ -20,6 +20,19 @@ enum OfflineCache {
         rootURL.appendingPathComponent("feeds.json")
     }
 
+    /// 加载失败时备份原 feeds.json（返回备份 URL，若原文件不存在则返回 nil）
+    @discardableResult
+    static func backupDamagedFeedsFile() -> URL? {
+        let fm = FileManager.default
+        let damaged = feedsFileURL
+        guard fm.fileExists(atPath: damaged.path) else { return nil }
+        let ts = Int(Date().timeIntervalSince1970)
+        let backup = damaged.deletingLastPathComponent()
+            .appendingPathComponent("feeds_failed_\(ts).json", isDirectory: false)
+        try? fm.copyItem(at: damaged, to: backup)
+        return backup
+    }
+
     private static var chatsFileURL: URL {
         rootURL.appendingPathComponent("chat_conversations.json")
     }
