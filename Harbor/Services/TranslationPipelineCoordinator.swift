@@ -729,16 +729,10 @@ final class TranslationPipelineCoordinator {
             .replacingOccurrences(of: "{{INITIAL_TRANSLATION}}", with: draft)
             .replacingOccurrences(of: "{{GLOSSARY}}", with: "")
         if !template.contains("{{source}}") && !template.contains("{{SOURCE_TEXT}}") {
-            prompt += "
-
-【原文】
-" + src
+            prompt += "\n\n【原文】\n" + src
         }
         if !template.contains("{{translation}}") && !template.contains("{{INITIAL_TRANSLATION}}") {
-            prompt += "
-
-【初译】
-" + draft
+            prompt += "\n\n【初译】\n" + draft
         }
         let preferred = store.defaultTranslationProviderID ?? store.defaultSummaryProviderID
         let (result, _) = try await store.callAIWithFailover(
