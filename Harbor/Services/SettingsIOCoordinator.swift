@@ -94,9 +94,9 @@ final class SettingsIOCoordinator {
                 guard !keys.isEmpty else { return nil }
                 return (p.id.uuidString, keys.joined(separator: "\n"))
             }) : nil,
-            bookDefaultReadingMode: settings.bookDefaultReadingMode,
-            bookTTSRate: settings.bookTTSRate,
-            bookAutoLanguageVoice: settings.bookAutoLanguageVoice,
+            bookDefaultReadingMode: store.settings.bookDefaultReadingMode,
+            bookTTSRate: store.settings.bookTTSRate,
+            bookAutoLanguageVoice: store.settings.bookAutoLanguageVoice,
             opdsCatalogs: OPDSCatalogStore().exportItems(includePasswords: includeSecrets),
             books: BookLibrary().exportIndex(),
             bookTTSPositions: BookTTSPositionStore.exportAll(), groups: groupSnaps, feeds: feedSnaps,
@@ -250,17 +250,17 @@ final class SettingsIOCoordinator {
         store.ttsVoice = payload.ttsVoice
         if let r = payload.ttsRate {
             store.ttsRate = min(2.0, max(0.5, r))
-            settings.bookTTSRate = store.ttsRate
+            store.settings.bookTTSRate = store.ttsRate
         }
         if let mode = payload.bookDefaultReadingMode, !mode.isEmpty {
-            settings.bookDefaultReadingMode = mode
+            store.settings.bookDefaultReadingMode = mode
         }
         if let r = payload.bookTTSRate {
-            settings.bookTTSRate = min(2.0, max(0.5, r))
-            store.ttsRate = settings.bookTTSRate
+            store.settings.bookTTSRate = min(2.0, max(0.5, r))
+            store.ttsRate = store.settings.bookTTSRate
         }
         if let v = payload.bookAutoLanguageVoice {
-            settings.bookAutoLanguageVoice = v
+            store.settings.bookAutoLanguageVoice = v
         }
         if let th = ReadingTheme(rawValue: payload.colorTheme) {
             store.colorTheme = th
@@ -311,7 +311,7 @@ final class SettingsIOCoordinator {
                 ))
             }
         }
-        if !groupsLoadFailed { FeedRepository.saveGroups(store.groups) }
+        if !store.groupsLoadFailed { FeedRepository.saveGroups(store.groups) }
 
         let groupIDByName = Dictionary(uniqueKeysWithValues: store.groups.map { ($0.name, $0.id) })
         var touched = false
@@ -351,8 +351,8 @@ final class SettingsIOCoordinator {
             }
         }
         if touched {
-            articleFlagsEpoch &+= 1
-            articleStateCoordinator.rebuildArticleIndex()
+            store.articleFlagsEpoch &+= 1
+            store.articleStateCoordinator.rebuildArticleIndex()
         }
     }
 

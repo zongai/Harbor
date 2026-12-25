@@ -669,4 +669,86 @@ final class TranslationPipelineCoordinator {
         return final
     }
 
+
+    private func fillMissingTranslations(
+        _ results: [String?],
+        texts: [String],
+        excluding: Set<TranslationEngine>,
+        concurrency: Int
+    ) async -> [String?] {
+        var out = results
+        var missing: [(Int, String)] = []
+        missing.reserveCapacity(texts.count)
+        for (i, r) in results.enumerated() where i < texts.count {
+            if r == nil || r?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true {
+                missing.append((i, texts[i]))
+            }
+        }
+        guard !missing.isEmpty else { return out }
+
+        await withTaskGroup(of: (Int, String?).self) { group in
+            var next = 0
+            let spawn = min(max(concurrency, 1), missing.count)
+            func submit(_ job: (Int, String)) {
+                let (idx, text) = job
+                group.addTask {
+                    let r = try? await self.translateText(text, excluding: excluding)
+                    let trimmed = r?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return (idx, (trimmed?.isEmpty == false) ? trimmed : nil)
+                }
+            }
+            while next < spawn {
+                submit(missing[next]); next += 1
+            }
+            for await (idx, val) in group {
+                if let val { out[idx] = val }
+                if next < missing.count {
+                    submit(missing[next]); next += 1
+                }
+            }
+        }
+        return out
+    }
+
+    func refineTranslation(source: String, initial: String) async throws -> String {
+        let src = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        let draft = initial.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !src.isEmpty else { return draft }
+        if draft.isEmpty {
+            return try await translateText(src, excluding: [])
+        }
+        let lang = store.targetLanguage
+        let template = store.translationRefinementPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? AppStore.defaultTranslationRefinementPrompt
+            : store.translationRefinementPrompt
+        var prompt = template
+            .replacingOccurrences(of: "{{lang}}", with: lang.promptLabel)
+            .replacingOccurrences(of: "{{source}}", with: src)
+            .replacingOccurrences(of: "{{SOURCE_TEXT}}", with: src)
+            .replacingOccurrences(of: "{{translation}}", with: draft)
+            .replacingOccurrences(of: "{{INITIAL_TRANSLATION}}", with: draft)
+            .replacingOccurrences(of: "{{GLOSSARY}}", with: "")
+        if !template.contains("{{source}}") && !template.contains("{{SOURCE_TEXT}}") {
+            prompt += "
+
+【原文】
+" + src
+        }
+        if !template.contains("{{translation}}") && !template.contains("{{INITIAL_TRANSLATION}}") {
+            prompt += "
+
+【初译】
+" + draft
+        }
+        let preferred = store.defaultTranslationProviderID ?? store.defaultSummaryProviderID
+        let (result, _) = try await store.callAIWithFailover(
+            preferredID: preferred,
+            probeText: src,
+            maxTokens: 4096,
+            buildPrompt: { prompt }
+        )
+        let cleaned = result.trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? draft : cleaned
+    }
+
 }

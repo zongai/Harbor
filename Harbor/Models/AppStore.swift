@@ -1512,6 +1512,10 @@ class AppStore: AIService.Runtime {
         try await translationPipelineCoordinator.translateLongText(text, maxChunkChars: maxChunkChars, excluding: excluding)
     }
 
+    func refineTranslation(source: String, initial: String) async throws -> String {
+        try await translationPipelineCoordinator.refineTranslation(source: source, initial: initial)
+    }
+
     func translateLongTextWithAIRefinement(
         _ text: String,
         maxChunkChars: Int = 1600
