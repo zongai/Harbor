@@ -113,14 +113,14 @@ final class AppPersistenceCoordinator {
         store.fullContentURLPrefixEnabled = s.fullContentURLPrefixEnabled
         store.fullContentURLPrefix = s.fullContentURLPrefix
         store.fullContentURLPrefixes = s.fullContentURLPrefixes
-        if fullContentURLPrefixEnabled {
+        if store.fullContentURLPrefixEnabled {
             store.ensureFullContentURLPrefixesSeeded()
         }
         store.googlebotFullContentFallbackEnabled = s.googlebotFullContentFallbackEnabled
         store.globalSummaryPresetID = s.globalSummaryPresetID
         store.summaryPromptPresets = s.summaryPromptPresets
-        ensureSummaryPromptPresets()
-        if !summaryPromptPresets.contains(where: { $0.id == globalSummaryPresetID }) {
+        store.ensureSummaryPromptPresets()
+        if !store.summaryPromptPresets.contains(where: { $0.id == store.globalSummaryPresetID }) {
             store.globalSummaryPresetID = SummaryPromptPreset.standardID
         }
         store.smartInterestFilterEnabled = s.smartInterestFilterEnabled
