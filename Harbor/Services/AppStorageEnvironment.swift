@@ -12,7 +12,12 @@ protocol UbiquitousKeyValueStoring: AnyObject {
     func synchronize() -> Bool
 }
 
-extension NSUbiquitousKeyValueStore: UbiquitousKeyValueStoring {}
+extension NSUbiquitousKeyValueStore: UbiquitousKeyValueStoring {
+    // 显式满足协议；data(forKey:) 在部分 SDK 上为非协议成员，需桥接
+    public func data(forKey aKey: String) -> Data? {
+        object(forKey: aKey) as? Data
+    }
+}
 
 /// 测试用内存 KVS（不触碰真实 iCloud）
 final class InMemoryUbiquitousKeyValueStore: UbiquitousKeyValueStoring, @unchecked Sendable {
