@@ -328,6 +328,76 @@ final class APIKeyCoordinator {
         }
     }
 
+
+    /// 批量等场景：租用一把可用 DeepL Key 执行闭包（失败按错误类型冷却后换下一把）
+    func withDeepLKey<T>(
+        highConcurrency: Bool,
+        _ body: (String) async throws -> T
+    ) async throws -> T {
+        let allKeys = loadDeepLKeys()
+        guard !allKeys.isEmpty else { throw TranslationError.apiError("未配置 DeepL API Key") }
+        let keys = deeplKeyCooldown.availableKeys(from: allKeys)
+        guard !keys.isEmpty else { throw TranslationError.apiError("DeepL 全部 Key 不可用") }
+
+        var ordered: [String]
+        if highConcurrency {
+            let start = deeplKeyRoundRobin % keys.count
+            ordered = (0..<keys.count).map { keys[(start + $0) % keys.count] }
+        } else {
+            if deeplStickyIndex >= keys.count { deeplStickyIndex = 0 }
+            let start = deeplStickyIndex
+            ordered = (0..<keys.count).map { keys[(start + $0) % keys.count] }
+        }
+
+        var lastError: Error = TranslationError.apiError("DeepL 全部 Key 不可用")
+        for key in ordered {
+            do {
+                let out = try await body(key)
+                if highConcurrency {
+                    if let i = allKeys.firstIndex(of: key) { deeplKeyRoundRobin = i + 1 }
+                } else if let i = keys.firstIndex(of: key) {
+                    deeplStickyIndex = i
+                }
+                let fp = deeplFingerprint(key)
+                deeplKeySuccessCount[fp, default: 0] += 1
+                return out
+            } catch {
+                lastError = error
+                let kind = Self.keyFailureKind(error)
+                deeplKeyCooldown.mark(key, kind: kind)
+                if !highConcurrency, kind == .quotaExhausted, let i = keys.firstIndex(of: key) {
+                    deeplStickyIndex = (i + 1) % max(keys.count, 1)
+                }
+                continue
+            }
+        }
+        throw lastError
+    }
+
+    /// 批量等场景：租用一把可用 Microsoft Key
+    func withMicrosoftKey<T>(_ body: (String) async throws -> T) async throws -> T {
+        let allKeys = loadMicrosoftKeys()
+        guard !allKeys.isEmpty else { throw TranslationError.apiError("未配置 Microsoft API Key") }
+        let keys = microsoftKeyCooldown.availableKeys(from: allKeys)
+        guard !keys.isEmpty else { throw TranslationError.apiError("Microsoft 全部 Key 不可用") }
+        var lastError: Error = TranslationError.apiError("Microsoft 全部 Key 不可用")
+        let start = microsoftKeyRoundRobin % keys.count
+        for offset in 0..<keys.count {
+            let idx = (start + offset) % keys.count
+            let key = keys[idx]
+            do {
+                let out = try await body(key)
+                microsoftKeyRoundRobin = idx + 1
+                return out
+            } catch {
+                lastError = error
+                microsoftKeyCooldown.mark(key, kind: Self.keyFailureKind(error))
+                continue
+            }
+        }
+        throw lastError
+    }
+
     private func deeplFingerprint(_ key: String) -> String {
         let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
         if k.count <= 8 { return k }

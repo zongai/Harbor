@@ -25,6 +25,7 @@
 		5C0200000000000000000076 /* InterestCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0100000000000000000076 /* InterestCoordinator.swift */; };
 		5C0200000000000000000075 /* APIKeyCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0100000000000000000075 /* APIKeyCoordinator.swift */; };
 		5C0200000000000000000079 /* AIGenerationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0100000000000000000079 /* AIGenerationCoordinator.swift */; };
+		5C020000000000000000007A /* TranslationPipelineCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C010000000000000000007A /* TranslationPipelineCoordinator.swift */; };
 		5C0200000000000000000078 /* SettingsIOCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0100000000000000000078 /* SettingsIOCoordinator.swift */; };
 		5C0200000000000000000073 /* SyncMetaStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0100000000000000000073 /* SyncMetaStoreTests.swift */; };
 		5C0200000000000000000074 /* ICloudMergeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0100000000000000000074 /* ICloudMergeTests.swift */; };
@@ -63,6 +64,7 @@
 		5C0100000000000000000076 /* InterestCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Services/InterestCoordinator.swift"; sourceTree = "<group>"; };
 		5C0100000000000000000075 /* APIKeyCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Services/APIKeyCoordinator.swift"; sourceTree = "<group>"; };
 		5C0100000000000000000079 /* AIGenerationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Services/AIGenerationCoordinator.swift"; sourceTree = "<group>"; };
+		5C010000000000000000007A /* TranslationPipelineCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Services/TranslationPipelineCoordinator.swift"; sourceTree = "<group>"; };
 		5C0100000000000000000078 /* SettingsIOCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Services/SettingsIOCoordinator.swift"; sourceTree = "<group>"; };
 		5C0100000000000000000073 /* SyncMetaStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncMetaStoreTests.swift; sourceTree = "<group>"; };
 		5C0100000000000000000074 /* ICloudMergeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ICloudMergeTests.swift; sourceTree = "<group>"; };

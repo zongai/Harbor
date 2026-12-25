@@ -534,6 +534,8 @@ class AppStore: AIService.Runtime {
     private(set) var settingsIOCoordinator: SettingsIOCoordinator!
     /// AI 故障切换 / 分类 / 模型路由
     private(set) var aiGenerationCoordinator: AIGenerationCoordinator!
+    /// 翻译管线（引擎链执行 / 批量 / 长文）
+    private(set) var translationPipelineCoordinator: TranslationPipelineCoordinator!
 
     /// 已读链接集（转发给 articleStateCoordinator）
     var readArticleLinks: Set<String> {
@@ -569,6 +571,7 @@ class AppStore: AIService.Runtime {
         feedOrganizationCoordinator = FeedOrganizationCoordinator(store: self)
         settingsIOCoordinator = SettingsIOCoordinator(store: self)
         aiGenerationCoordinator = AIGenerationCoordinator(store: self)
+        translationPipelineCoordinator = TranslationPipelineCoordinator(store: self)
 
         loadFromStorage()
 
@@ -1370,275 +1373,34 @@ class AppStore: AIService.Runtime {
         }
     }
 
+    /// 最近一次成功翻译使用的引擎（供阅读页展示）
+    var lastUsedTranslationEngine: TranslationEngine?
+
+    // MARK: - 翻译管线（TranslationPipelineCoordinator）
+
     func translateWithGoogle(_ text: String, targetLang: String) async throws -> String {
-        try await GoogleTranslate.translate(text: text, targetLang: targetLang)
+        try await translationPipelineCoordinator.translateWithGoogle(text, targetLang: targetLang)
     }
 
-
-    /// Microsoft：多 Key 轮询，自动跳过无效/限流 Key
     func translateWithMicrosoft(_ text: String, targetLang: String) async throws -> String {
-        let region = microsoftTranslateRegion
-        return try await apiKeyCoordinator.translateWithMicrosoftKeys(
-            text: text,
-            targetLang: targetLang,
-            region: region
-        ) { text, key, region, lang in
-            try await MicrosoftTranslate.translate(text: text, apiKey: key, region: region, targetLang: lang)
-        }
+        try await translationPipelineCoordinator.translateWithMicrosoft(text, targetLang: targetLang)
     }
 
-
-
-    // MARK: - DeepL 多 Key 调度
-    // 低并发：固定顺序 + 额度耗尽（456）再切换下一把（粘性）
-    // 高并发：Round Robin + 429 短冷却 + 456 自动剔除 + 成功次数统计
-
-    private var deeplKeyRoundRobin: Int = 0
-    /// 低并发粘性：当前固定使用的 Key 在全量列表中的下标
-    private var deeplStickyIndex: Int = 0
-    /// 成功请求计数（指纹 → 次数），便于观察各 Key 用量
-    private var deeplKeySuccessCount: [String: Int] = [:]
-
-    /// 并发度 > 1 视为高并发（含用户设为 0 时 DeepL 默认 3）
-    private var isDeepLHighConcurrency: Bool {
-        resolvedTranslationConcurrency(for: .deepl) > 1
-    }
-
-    private func deeplKeyFingerprint(_ key: String) -> String {
-        let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        if k.count <= 8 { return k }
-        return String(k.prefix(6)) + "#" + String(k.suffix(6)) + "#\(k.count)"
-    }
-
-    private func recordDeepLSuccess(key: String) {
-        let id = deeplKeyFingerprint(key)
-        deeplKeySuccessCount[id, default: 0] += 1
-    }
-
-    /// 按模式排出本轮尝试顺序（仅含当前可用 Key）
-    private func orderedDeepLKeys(available: [String], allKeys: [String]) -> [String] {
-        guard !available.isEmpty else { return [] }
-        if isDeepLHighConcurrency {
-            // Round Robin：从全局游标起转一圈
-            let start = deeplKeyRoundRobin % available.count
-            return (0..<available.count).map { available[(start + $0) % available.count] }
-        }
-        // 低并发：粘在 sticky 对应的那把上；若已不可用则按全量顺序找下一把
-        if deeplStickyIndex >= allKeys.count { deeplStickyIndex = 0 }
-        let sticky = allKeys[deeplStickyIndex]
-        if available.contains(sticky) {
-            let rest = available.filter { $0 != sticky }
-            return [sticky] + rest
-        }
-        // sticky 已被剔除/冷却：落到全量顺序中下一把仍可用的
-        for offset in 0..<allKeys.count {
-            let idx = (deeplStickyIndex + offset) % allKeys.count
-            let k = allKeys[idx]
-            if available.contains(k) {
-                deeplStickyIndex = idx
-                let rest = available.filter { $0 != k }
-                return [k] + rest
-            }
-        }
-        return available
-    }
-
-    private func noteDeepLKeyUsed(_ key: String, allKeys: [String], highConcurrency: Bool) {
-        if highConcurrency {
-            if let i = allKeys.firstIndex(of: key) {
-                deeplKeyRoundRobin = i + 1
-            } else {
-                deeplKeyRoundRobin += 1
-            }
-        } else if let i = allKeys.firstIndex(of: key) {
-            deeplStickyIndex = i
-        }
-    }
-
-    private func noteDeepLKeyFailed(_ key: String, kind: KeyFailureKind, allKeys: [String]) {
-        deeplKeyCooldown.mark(key, kind: kind)
-        // 456 / 无效：粘性与 RR 都跳到下一把，避免反复打死 Key
-        if kind == .quotaExhausted || kind == .invalid, let i = allKeys.firstIndex(of: key) {
-            deeplStickyIndex = (i + 1) % max(allKeys.count, 1)
-            deeplKeyRoundRobin = (i + 1) % max(allKeys.count, 1)
-        }
-    }
-
-    /// DeepL 单条：低并发固定顺序粘性；高并发 RR
     func translateWithDeepL(_ text: String, targetLang: String) async throws -> String {
-        let high = resolvedTranslationConcurrency(for: .deepl) > 1
-        return try await apiKeyCoordinator.translateWithDeepLKeys(
-            text: text,
-            targetLang: targetLang,
-            highConcurrency: high
-        ) { text, key, lang in
-            try await DeepLTranslate.translate(text: text, apiKey: key, targetLang: lang)
-        }
+        try await translationPipelineCoordinator.translateWithDeepL(text, targetLang: targetLang)
     }
 
-
-    /// DeepL 批量：高并发时并行分批 + 每批 RR；低并发串行粘性
     func translateTextsWithDeepL(_ texts: [String], targetLang: String) async -> [String?] {
-        let allKeys = loadDeepLKeys()
-        guard !allKeys.isEmpty else {
-            return Array(repeating: nil, count: texts.count)
-        }
-        let high = isDeepLHighConcurrency
-        let parallelism = high
-            ? min(resolvedTranslationConcurrency(for: .deepl), max(1, allKeys.count))
-            : 1
-        return await translateNativeBatchParallel(texts, chunkSize: 30, parallelism: parallelism) { chunk in
-            let available = self.deeplKeyCooldown.availableKeys(from: self.loadDeepLKeys())
-            guard !available.isEmpty else { throw TranslationError.apiError("DeepL 无可用 Key") }
-            let ordered = self.orderedDeepLKeys(available: available, allKeys: allKeys)
-            var lastError: Error?
-            for key in ordered {
-                do {
-                    let r = try await DeepLTranslate.translate(texts: chunk, apiKey: key, targetLang: targetLang)
-                    self.recordDeepLSuccess(key: key)
-                    self.noteDeepLKeyUsed(key, allKeys: allKeys, highConcurrency: high)
-                    return r
-                } catch {
-                    lastError = error
-                    let kind = Self.keyFailureKind(error)
-                    self.noteDeepLKeyFailed(key, kind: kind, allKeys: allKeys)
-                    continue
-                }
-            }
-            throw lastError ?? TranslationError.apiError("DeepL 无可用 Key")
-        }
+        await translationPipelineCoordinator.translateTextsWithDeepL(texts, targetLang: targetLang)
     }
 
-    /// Microsoft 原生批量：一次请求多句，顺序与输入一致
     func translateTextsWithMicrosoft(_ texts: [String], targetLang: String) async -> [String?] {
-        let keys = loadMicrosoftKeys()
-        guard !keys.isEmpty else {
-            return Array(repeating: nil, count: texts.count)
-        }
-        let region = microsoftTranslateRegion
-        // Azure 单次建议 ≤100 段；列表用 40 兼顾延迟
-        return await translateNativeBatchParallel(texts, chunkSize: 40, parallelism: min(3, max(1, keys.count))) { chunk in
-            let ks = self.microsoftKeyCooldown.availableKeys(from: self.loadMicrosoftKeys())
-            guard !ks.isEmpty else { throw TranslationError.apiError("Microsoft 无可用 Key") }
-            let i = self.microsoftKeyRoundRobin % ks.count
-            let key = ks[i]
-            self.microsoftKeyRoundRobin = i + 1
-            do {
-                return try await MicrosoftTranslate.translate(
-                    texts: chunk,
-                    apiKey: key,
-                    region: region,
-                    targetLang: targetLang
-                )
-            } catch {
-                self.microsoftKeyCooldown.mark(key, kind: Self.keyFailureKind(error))
-                for k in self.microsoftKeyCooldown.availableKeys(from: self.loadMicrosoftKeys()) where k != key {
-                    do {
-                        return try await MicrosoftTranslate.translate(
-                            texts: chunk,
-                            apiKey: k,
-                            region: region,
-                            targetLang: targetLang
-                        )
-                    } catch {
-                        self.microsoftKeyCooldown.mark(k, kind: Self.keyFailureKind(error))
-                        continue
-                    }
-                }
-                throw error
-            }
-        }
+        await translationPipelineCoordinator.translateTextsWithMicrosoft(texts, targetLang: targetLang)
     }
 
     static func isQuotaOrAuthError(_ error: Error) -> Bool {
-        keyFailureKind(error) != .other
+        APIKeyCoordinator.keyFailureKind(error) != .other
     }
-
-    enum KeyFailureKind {
-        case invalid          // 401/403：Key 无效，长冷却
-        case limited          // 429：限流，短冷却
-        case quotaExhausted   // 456 / 额度耗尽：本会话剔除（不自动回池）
-        case other
-    }
-
-    static func keyFailureKind(_ error: Error) -> KeyFailureKind {
-        let msg = error.localizedDescription.lowercased()
-        // 先匹配 456 / quota，避免被笼统 "exceed" 误判为 429
-        let quotaTokens = [" 456", "456:", "quota exceeded", "quota_exceeded", "character limit",
-                           "cost limit", "额度耗尽", "配额用尽", "已用尽"]
-        for t in quotaTokens where msg.contains(t) { return .quotaExhausted }
-        if msg.contains("456") { return .quotaExhausted }
-
-        let invalidTokens = ["401", "403", "unauthorized", "forbidden", "invalid api", "invalid key",
-                             "authentication", "鉴权", "授权", "无效", "not valid", "incorrect api"]
-        for t in invalidTokens where msg.contains(t) { return .invalid }
-
-        let limitedTokens = ["429", "rate limit", "too many", "resource exhausted", "限流", "throttle"]
-        for t in limitedTokens where msg.contains(t) { return .limited }
-
-        // 无状态码时的模糊配额词
-        if msg.contains("quota") || msg.contains("额度") || msg.contains("配额") {
-            return .quotaExhausted
-        }
-        return .other
-    }
-
-    /// 多 Key 冷却：429 短冷却；401/403 长冷却；456 本会话剔除（不因「全部不可用」而清空）
-    private struct KeyCooldownBook {
-        private var until: [String: Date] = [:]
-        /// 456 剔除：会话内不再使用（除非用户改 Key 列表触发自然换指纹）
-        private var exhausted: Set<String> = []
-        private let invalidCooldown: TimeInterval = 3600
-        private let limitedCooldown: TimeInterval = 300
-
-        private func fp(_ key: String) -> String {
-            let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
-            if k.count <= 8 { return k }
-            return String(k.prefix(6)) + "#" + String(k.suffix(6)) + "#\(k.count)"
-        }
-
-        mutating func isAvailable(_ key: String, now: Date = Date()) -> Bool {
-            let id = fp(key)
-            if exhausted.contains(id) { return false }
-            if let u = until[id], u > now { return false }
-            if let u = until[id], u <= now { until.removeValue(forKey: id) }
-            return true
-        }
-
-        mutating func mark(_ key: String, kind: KeyFailureKind, now: Date = Date()) {
-            let id = fp(key)
-            switch kind {
-            case .invalid:
-                until[id] = now.addingTimeInterval(invalidCooldown)
-            case .limited:
-                until[id] = now.addingTimeInterval(limitedCooldown)
-            case .quotaExhausted:
-                exhausted.insert(id)
-                until.removeValue(forKey: id)
-            case .other:
-                until[id] = now.addingTimeInterval(20)
-            }
-        }
-
-        /// 可用 Key；若仅剩冷却中的（非 456 剔除），清空短冷却避免卡死；456 剔除的不会因卡死而恢复
-        mutating func availableKeys(from keys: [String]) -> [String] {
-            let open = keys.filter { isAvailable($0) }
-            if !open.isEmpty { return open }
-            // 全部不可用：只清 429/其它短冷却，保留 exhausted
-            until.removeAll()
-            let after = keys.filter { isAvailable($0) }
-            if !after.isEmpty { return after }
-            // 若全被 456 剔除，仍返回空，由上层回退其它引擎
-            return []
-        }
-    }
-
-    private var deeplKeyCooldown = KeyCooldownBook()
-    private var microsoftKeyCooldown = KeyCooldownBook()
-    private var aiKeyCooldown: [UUID: KeyCooldownBook] = [:]
-
-/// 轮询取下一个 Key（负载均衡）；无 Key 返回 nil
-    private var aiKeyRoundRobin: [UUID: Int] = [:]
 
     func nextAIKey(for providerID: UUID) -> String? {
         apiKeyCoordinator.nextAIKey(for: providerID)
@@ -1722,525 +1484,24 @@ class AppStore: AIService.Runtime {
         setTranslationEngineChain(chain)
     }
 
-    private func isTranslationEngineCooling(_ engine: TranslationEngine) -> Bool {
-        translationCoordinator.isCooling(engine)
-    }
-
-    private func markTranslationEngineLimited(_ engine: TranslationEngine, minutes: Double = 5) {
-        translationCoordinator.markLimited(engine, minutes: minutes)
-    }
-
-    /// 引擎是否已配置到可调用（缺 Key 的引擎跳过）
     func isTranslationEngineReady(_ engine: TranslationEngine) -> Bool {
-        switch engine {
-        case .google, .mymemory, .lingva, .yandex, .azure: return true
-        case .microsoft: return !loadMicrosoftKeys().isEmpty
-        case .deepl: return !loadDeepLKeys().isEmpty
-        case .ai:
-            return aiProviders.contains { !loadAIKeys(for: $0.id).isEmpty }
-        }
+        translationPipelineCoordinator.isTranslationEngineReady(engine)
     }
 
-    private func translateWithEngine(_ engine: TranslationEngine, text: String) async throws -> String {
-        let lang = targetLanguage
-        switch engine {
-        case .google:
-            return try await translateWithGoogle(text, targetLang: lang.googleCode)
-        case .mymemory:
-            return try await MyMemoryTranslate.translate(text: text, targetLang: lang.mymemoryCode)
-        case .lingva:
-            return try await LingvaTranslate.translate(
-                text: text,
-                targetLang: lang.googleCode,
-                customBase: lingvaCustomBase.isEmpty ? nil : lingvaCustomBase
-            )
-        case .yandex:
-            return try await YandexTranslate.translate(text: text, targetLang: lang.googleCode)
-        case .azure:
-            return try await AzureBingTranslate.translate(text: text, targetLang: lang.microsoftCode)
-        case .microsoft:
-            return try await translateWithMicrosoft(text, targetLang: lang.microsoftCode)
-        case .deepl:
-            return try await translateWithDeepL(text, targetLang: lang.deeplCode)
-        case .ai:
-            let preferred = defaultTranslationProviderID ?? defaultSummaryProviderID
-            let template = translationPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? AppStore.defaultTranslationPrompt : translationPrompt
-            var prompt = template
-                .replacingOccurrences(of: "{{lang}}", with: lang.promptLabel)
-                .replacingOccurrences(of: "{{text}}", with: text)
-            if !template.contains("{{text}}") { prompt += "\n\n" + text }
-            let (result, _) = try await callAIWithFailover(
-                preferredID: preferred,
-                probeText: text,
-                maxTokens: 2048,
-                buildPrompt: { prompt }
-            )
-            return result
-        }
-    }
-
-    /// 最近一次成功翻译使用的引擎（供阅读页展示）
-    private(set) var lastUsedTranslationEngine: TranslationEngine?
-
-    /// - Parameter excluding: 跳过的引擎（例如重译时排除某些引擎）
     func translateText(_ text: String, excluding: Set<TranslationEngine> = []) async throws -> String {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "" }
-
-        // 简繁转换：正文已是另一侧中文时本地映射，不走翻译 API（与设置说明一致）
-        if ChineseScript.needsConversion(text: trimmed, to: targetLanguage) {
-            let converted = ChineseScript.convert(trimmed, to: targetLanguage)
-            if converted != trimmed {
-                lastUsedTranslationEngine = nil
-                TranslationCache.set(
-                    converted,
-                    text: trimmed,
-                    targetLang: targetLanguage,
-                    provider: "zh-script"
-                )
-                return converted
-            }
-        }
-
-        // 缓存命中（参考 Readest：原文 + 目标语 + 引擎）
-        let cacheProviders = effectiveTranslationChain().filter { !excluding.contains($0) }
-        for engine in cacheProviders {
-            if let cached = TranslationCache.get(
-                text: trimmed,
-                targetLang: targetLanguage,
-                provider: engine.rawValue
-            ), !cached.isEmpty {
-                if isAcceptableTranslation(cached, source: trimmed) {
-                    lastUsedTranslationEngine = engine
-                    return cached
-                }
-                // 缓存译文不像目标语：跳过，走引擎重译
-            }
-        }
-
-        let chain = effectiveTranslationChain().filter { !excluding.contains($0) }
-        var lastError: Error = TranslationError.apiError("没有可用的翻译引擎")
-        var lastRejected: String?
-        for engine in chain {
-            guard isTranslationEngineReady(engine) else { continue }
-            do {
-                let raw = try await translateWithEngine(engine, text: trimmed)
-                var result = TranslationPolish.polish(raw, targetLang: targetLanguage)
-                // API 结果若仍是另一侧中文，再做一次本地简繁对齐
-                if ChineseScript.needsConversion(text: result, to: targetLanguage) {
-                    result = ChineseScript.convert(result, to: targetLanguage)
-                }
-                if !isAcceptableTranslation(result, source: trimmed) {
-                    lastRejected = result
-                    continue
-                }
-                lastUsedTranslationEngine = engine
-                TranslationCache.set(
-                    result,
-                    text: trimmed,
-                    targetLang: targetLanguage,
-                    provider: engine.rawValue
-                )
-                return result
-            } catch {
-                lastError = error
-                if Self.keyFailureKind(error) == .limited {
-                    markTranslationEngineLimited(engine)
-                    continue
-                }
-                // 配置/鉴权类错误：跳过该引擎；其它错误也尝试下一个以提高成功率
-                continue
-            }
-        }
-        // 全部引擎语种校验未过：退回最后一次拒收结果，避免整段空白
-        if let rejected = lastRejected, !rejected.isEmpty {
-            return rejected
-        }
-        throw lastError
+        try await translationPipelineCoordinator.translateText(text, excluding: excluding)
     }
 
-    /// 判断译文是否已是目标语言（可关：设置 → 翻译 → 校验译文语种）
     func isAcceptableTranslation(_ result: String, source: String) -> Bool {
-        guard verifyTranslationLanguage else { return true }
-        let r = result.trimmingCharacters(in: .whitespacesAndNewlines)
-        let s = source.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !r.isEmpty else { return false }
-        // 过短或几乎无字母：跳过启发式（URL、数字、符号）
-        let letters = r.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count
-        if letters < 6 { return true }
-        // 源文已是目标语则允许“几乎不变”
-        if ListLanguageDetect.isMostlyTarget(s, language: targetLanguage) {
-            return true
-        }
-        // 原样回显且源文非目标语 → 视为失败
-        if r == s { return false }
-        return ListLanguageDetect.isMostlyTarget(r, language: targetLanguage)
+        translationPipelineCoordinator.isAcceptableTranslation(result, source: source)
     }
 
-    /// 解析实际并发度：显式参数 > 用户设置 > 引擎默认（偏稳，避免限流导致大片失败）
     func resolvedTranslationConcurrency(for engine: TranslationEngine, override: Int? = nil) -> Int {
-        translationCoordinator.resolvedConcurrency(
-            for: engine,
-            userSetting: translationConcurrency,
-            override: override
-        )
+        translationPipelineCoordinator.resolvedTranslationConcurrency(for: engine, override: override)
     }
 
-    /// 列表/批量翻译入口：按首选引擎选最优路径
-    /// - DeepL / Microsoft：原生「一次请求多句」（非拼串），吞吐高且按条独立译
-    /// - Google：kiss Google2 translateHtml（去重 + 按字符切批 + 并发池 + 按 index 回填）
-    /// - AI：多 Provider 分片并发
-    /// - Lingva / MyMemory：单条请求 + 受控并发
-    /// 批量缺口用引擎链单条补齐，避免整批失败
-    /// 简繁转换：已是另一侧中文的条目本地映射，不占用 API 名额
     func translateTexts(_ texts: [String], concurrency: Int? = nil) async -> [String?] {
-        guard !texts.isEmpty else { return [] }
-        let lang = targetLanguage
-
-        // 先本地简繁转换，再对剩余条目走 API
-        var results: [String?] = Array(repeating: nil, count: texts.count)
-        var needAPI: [(Int, String)] = []
-        needAPI.reserveCapacity(texts.count)
-        for (i, text) in texts.enumerated() {
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty {
-                results[i] = ""
-                continue
-            }
-            if ChineseScript.needsConversion(text: trimmed, to: lang) {
-                let converted = ChineseScript.convert(trimmed, to: lang)
-                if converted != trimmed {
-                    results[i] = converted
-                    TranslationCache.set(converted, text: trimmed, targetLang: lang, provider: "zh-script")
-                    continue
-                }
-            }
-            needAPI.append((i, text))
-        }
-        if needAPI.isEmpty { return results }
-
-        let apiTexts = needAPI.map(\.1)
-        let chain = effectiveTranslationChain()
-        let primary = chain.first(where: { isTranslationEngineReady($0) && !isTranslationEngineCooling($0) })
-            ?? chain.first(where: { isTranslationEngineReady($0) })
-            ?? defaultTranslationEngine
-        let limit = resolvedTranslationConcurrency(for: primary, override: concurrency)
-
-        var apiResults: [String?]
-        var usedPrimary = false
-
-        switch primary {
-        case .deepl:
-            apiResults = await translateTextsWithDeepL(apiTexts, targetLang: targetLanguage.deeplCode)
-            usedPrimary = apiResults.contains(where: { $0?.isEmpty == false })
-            if usedPrimary { lastUsedTranslationEngine = .deepl }
-        case .microsoft:
-            apiResults = await translateTextsWithMicrosoft(apiTexts, targetLang: targetLanguage.microsoftCode)
-            usedPrimary = apiResults.contains(where: { $0?.isEmpty == false })
-            if usedPrimary { lastUsedTranslationEngine = .microsoft }
-        case .ai:
-            apiResults = await translateTextsWithAIProviders(apiTexts, perProviderConcurrency: max(1, limit))
-            usedPrimary = apiResults.contains(where: { $0?.isEmpty == false })
-            if usedPrimary { lastUsedTranslationEngine = .ai }
-        case .google:
-            // kiss 流程：缓存命中跳过 → Google2 批量 → 缺口单条补齐
-            var batchOut: [String?] = Array(repeating: nil, count: apiTexts.count)
-            var needFetch: [(Int, String)] = []
-            for (j, t) in apiTexts.enumerated() {
-                if let cached = TranslationCache.get(
-                    text: t, targetLang: lang, provider: TranslationEngine.google.rawValue
-                ), !cached.isEmpty {
-                    batchOut[j] = cached
-                } else {
-                    needFetch.append((j, t))
-                }
-            }
-            if !needFetch.isEmpty {
-                let fetched = await GoogleTranslate.translate(
-                    texts: needFetch.map(\.1),
-                    targetLang: targetLanguage.googleCode
-                )
-                for (k, (j, _)) in needFetch.enumerated() where k < fetched.count {
-                    batchOut[j] = fetched[k]
-                }
-            }
-            apiResults = batchOut
-            usedPrimary = apiResults.contains(where: { $0?.isEmpty == false })
-            if usedPrimary { lastUsedTranslationEngine = .google }
-        case .azure:
-            // Bing Edge 免 Key 批量（与 Google2 同骨架）
-            var batchOut: [String?] = Array(repeating: nil, count: apiTexts.count)
-            var needFetch: [(Int, String)] = []
-            for (j, t) in apiTexts.enumerated() {
-                if let cached = TranslationCache.get(
-                    text: t, targetLang: lang, provider: TranslationEngine.azure.rawValue
-                ), !cached.isEmpty {
-                    batchOut[j] = cached
-                } else {
-                    needFetch.append((j, t))
-                }
-            }
-            if !needFetch.isEmpty {
-                let fetched = await AzureBingTranslate.translate(
-                    texts: needFetch.map(\.1),
-                    targetLang: targetLanguage.microsoftCode
-                )
-                for (k, (j, _)) in needFetch.enumerated() where k < fetched.count {
-                    batchOut[j] = fetched[k]
-                }
-            }
-            apiResults = batchOut
-            usedPrimary = apiResults.contains(where: { $0?.isEmpty == false })
-            if usedPrimary { lastUsedTranslationEngine = .azure }
-        case .mymemory, .lingva, .yandex:
-            // 无稳定多句批量 API：并发单条（每条仍走完整引擎链，含简繁）
-            let concurrent = await translateConcurrently(apiTexts, concurrency: limit)
-            for (j, (origIdx, _)) in needAPI.enumerated() {
-                if j < concurrent.count { results[origIdx] = concurrent[j] }
-            }
-            return results
-        }
-
-        // 首选批量有缺口时，用引擎链单条补（排除已失败的首选，避免重复撞限流）
-        if apiResults.contains(where: { $0 == nil || $0?.isEmpty == true }) {
-            let exclude: Set<TranslationEngine> = usedPrimary ? [primary] : []
-            apiResults = await fillMissingTranslations(apiResults, texts: apiTexts, excluding: exclude, concurrency: limit)
-        }
-        // 批量结果润色 + 简繁对齐 + 语种校验 + 写入缓存
-        let providerKey = primary.rawValue
-        for j in apiResults.indices {
-            guard let raw = apiResults[j], !raw.isEmpty else { continue }
-            var polished = TranslationPolish.polish(raw, targetLang: lang)
-            if ChineseScript.needsConversion(text: polished, to: lang) {
-                polished = ChineseScript.convert(polished, to: lang)
-            }
-            let source = j < apiTexts.count ? apiTexts[j] : ""
-            if !isAcceptableTranslation(polished, source: source) {
-                // 留空走引擎链补译
-                apiResults[j] = nil
-                continue
-            }
-            apiResults[j] = polished
-            if j < apiTexts.count {
-                TranslationCache.set(polished, text: apiTexts[j], targetLang: lang, provider: providerKey)
-            }
-        }
-        for (j, (origIdx, _)) in needAPI.enumerated() {
-            if j < apiResults.count { results[origIdx] = apiResults[j] }
-        }
-        return results
-    }
-
-    /// 仅补全失败项，避免对已成功条目重复请求
-    private func fillMissingTranslations(
-        _ results: [String?],
-        texts: [String],
-        excluding: Set<TranslationEngine>,
-        concurrency: Int
-    ) async -> [String?] {
-        var out = results
-        var missing: [(Int, String)] = []
-        missing.reserveCapacity(texts.count)
-        for (i, r) in results.enumerated() where i < texts.count {
-            if r == nil || r?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true {
-                missing.append((i, texts[i]))
-            }
-        }
-        guard !missing.isEmpty else { return out }
-
-        await withTaskGroup(of: (Int, String?).self) { group in
-            var next = 0
-            let spawn = min(max(concurrency, 1), missing.count)
-            func submit(_ job: (Int, String)) {
-                let (idx, text) = job
-                group.addTask {
-                    let r = try? await self.translateText(text, excluding: excluding)
-                    let trimmed = r?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    return (idx, (trimmed?.isEmpty == false) ? trimmed : nil)
-                }
-            }
-            while next < spawn {
-                submit(missing[next]); next += 1
-            }
-            for await (idx, val) in group {
-                if let val { out[idx] = val }
-                if next < missing.count {
-                    submit(missing[next]); next += 1
-                }
-            }
-        }
-        return out
-    }
-
-    /// AI 多 Provider：轮询分片，每 Provider 独立并发，总吞吐 ≈ Provider数 × 每路并发
-    private func translateTextsWithAIProviders(_ texts: [String], perProviderConcurrency: Int) async -> [String?] {
-        let preferred = defaultTranslationProviderID ?? defaultSummaryProviderID
-        let providers = orderedAIProviders(preferredID: preferred, forText: texts.first ?? "").filter { p in
-            !loadAIKeys(for: p.id).isEmpty
-        }
-        guard !providers.isEmpty else {
-            return await translateConcurrently(texts, concurrency: perProviderConcurrency)
-        }
-        if providers.count == 1 {
-            return await translateConcurrently(texts, concurrency: perProviderConcurrency)
-        }
-        // 分片：index % n → provider
-        var buckets: [[(Int, String)]] = Array(repeating: [], count: providers.count)
-        for (i, text) in texts.enumerated() {
-            buckets[i % providers.count].append((i, text))
-        }
-        var results = Array<String?>(repeating: nil, count: texts.count)
-        await withTaskGroup(of: [(Int, String?)].self) { group in
-            for (pIdx, provider) in providers.enumerated() {
-                let jobs = buckets[pIdx]
-                guard !jobs.isEmpty else { continue }
-                group.addTask {
-                    await self.translateBucket(jobs, provider: provider, concurrency: perProviderConcurrency)
-                }
-            }
-            for await part in group {
-                for (idx, val) in part { results[idx] = val }
-            }
-        }
-        return results
-    }
-
-    private func translateBucket(_ jobs: [(Int, String)], provider: AIProvider, concurrency: Int) async -> [(Int, String?)] {
-        var out: [(Int, String?)] = []
-        out.reserveCapacity(jobs.count)
-        await withTaskGroup(of: (Int, String?).self) { group in
-            var next = 0
-            let spawn = min(max(concurrency, 1), jobs.count)
-            while next < spawn {
-                let (idx, text) = jobs[next]
-                next += 1
-                group.addTask {
-                    let r = try? await self.translateTextWithProvider(text, provider: provider)
-                    let trimmed = r?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    return (idx, (trimmed?.isEmpty == false) ? trimmed : nil)
-                }
-            }
-            for await item in group {
-                out.append(item)
-                if next < jobs.count {
-                    let (idx, text) = jobs[next]
-                    next += 1
-                    group.addTask {
-                        let r = try? await self.translateTextWithProvider(text, provider: provider)
-                        let trimmed = r?.trimmingCharacters(in: .whitespacesAndNewlines)
-                        return (idx, (trimmed?.isEmpty == false) ? trimmed : nil)
-                    }
-                }
-            }
-        }
-        return out
-    }
-
-    /// 指定 Provider 翻译（不做 failover，供多路分片使用）
-    private func translateTextWithProvider(_ text: String, provider: AIProvider) async throws -> String {
-        let lang = targetLanguage
-        let template = translationPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? AppStore.defaultTranslationPrompt : translationPrompt
-        var prompt = template
-            .replacingOccurrences(of: "{{lang}}", with: lang.promptLabel)
-            .replacingOccurrences(of: "{{text}}", with: text)
-        if !template.contains("{{text}}") { prompt += "\n\n" + text }
-        return try await callAIWithProviderKeys(provider: provider, prompt: prompt, maxTokens: 2048)
-    }
-
-    /// 多批并行（用于 Microsoft / DeepL 批量 API）
-    private func translateNativeBatchParallel(
-        _ texts: [String],
-        chunkSize: Int,
-        parallelism: Int,
-        call: @escaping ([String]) async throws -> [String]
-    ) async -> [String?] {
-        let chunks: [[String]] = texts.chunked(into: max(1, chunkSize))
-        var results = Array<String?>(repeating: nil, count: texts.count)
-        await withTaskGroup(of: (Int, [String?]).self) { group in
-            var next = 0
-            let spawn = min(max(parallelism, 1), chunks.count)
-            func submit(_ chunkIndex: Int) {
-                let chunk = chunks[chunkIndex]
-                group.addTask {
-                    let translated = try? await call(chunk)
-                    let mapped: [String?] = (translated ?? []).map { $0.isEmpty ? nil : $0 }
-                    // pad
-                    var row = mapped
-                    while row.count < chunk.count { row.append(nil) }
-                    return (chunkIndex, Array(row.prefix(chunk.count)))
-                }
-            }
-            while next < spawn {
-                submit(next); next += 1
-            }
-            for await (chunkIndex, row) in group {
-                let base = chunkIndex * max(1, chunkSize)
-                // recompute base from chunk sizes - safer by scanning
-                var offset = 0
-                for i in 0..<chunkIndex { offset += chunks[i].count }
-                for (j, val) in row.enumerated() where offset + j < results.count {
-                    results[offset + j] = val
-                }
-                if next < chunks.count {
-                    submit(next); next += 1
-                }
-            }
-        }
-        return results
-    }
-
-    private func translateNativeBatch(_ texts: [String], chunkSize: Int, call: ([String]) async throws -> [String]) async -> [String?] {
-        var out = Array<String?>(repeating: nil, count: texts.count)
-        var offset = 0
-        for chunk in texts.chunked(into: chunkSize) {
-            do {
-                let translated = try await call(chunk)
-                for (i, t) in translated.enumerated() where offset + i < out.count {
-                    let trimmed = t.trimmingCharacters(in: .whitespacesAndNewlines)
-                    out[offset + i] = trimmed.isEmpty ? nil : trimmed
-                }
-            } catch {
-                for (i, text) in chunk.enumerated() {
-                    if let r = try? await translateText(text) {
-                        let trimmed = r.trimmingCharacters(in: .whitespacesAndNewlines)
-                        out[offset + i] = trimmed.isEmpty ? nil : trimmed
-                    }
-                }
-            }
-            offset += chunk.count
-        }
-        return out
-    }
-
-    private func translateConcurrently(_ texts: [String], concurrency: Int) async -> [String?] {
-        var results = Array<String?>(repeating: nil, count: texts.count)
-        await withTaskGroup(of: (Int, String?).self) { group in
-            var next = 0
-            let spawn = min(max(concurrency, 1), texts.count)
-            while next < spawn {
-                let i = next; let text = texts[i]
-                group.addTask {
-                    let r = try? await self.translateText(text)
-                    let trimmed = r?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    return (i, (trimmed?.isEmpty == false) ? trimmed : nil)
-                }
-                next += 1
-            }
-            for await (index, result) in group {
-                results[index] = result
-                if next < texts.count {
-                    let i = next; let text = texts[i]; next += 1
-                    group.addTask {
-                        let r = try? await self.translateText(text)
-                        let trimmed = r?.trimmingCharacters(in: .whitespacesAndNewlines)
-                        return (i, (trimmed?.isEmpty == false) ? trimmed : nil)
-                    }
-                }
-            }
-        }
-        return results
+        await translationPipelineCoordinator.translateTexts(texts, concurrency: concurrency)
     }
 
     func translateLongText(
@@ -2248,160 +1509,20 @@ class AppStore: AIService.Runtime {
         maxChunkChars: Int = 1800,
         excluding: Set<TranslationEngine> = []
     ) async throws -> String {
-        let chunks = Self.splitTextIntoChunks(text, maxChars: maxChunkChars)
-        guard !chunks.isEmpty else { return "" }
-        if chunks.count == 1 { return try await translateText(chunks[0], excluding: excluding) }
-        let primary = effectiveTranslationChain().first(where: { !excluding.contains($0) }) ?? defaultTranslationEngine
-        let chunkLimit = min(2, max(1, resolvedTranslationConcurrency(for: primary)))
-        return try await withThrowingTaskGroup(of: (Int, String).self) { group in
-            var next = 0
-            let spawn = min(chunkLimit, chunks.count)
-            while next < spawn {
-                let index = next
-                let chunk = chunks[index]
-                next += 1
-                group.addTask { (index, try await self.translateText(chunk, excluding: excluding)) }
-            }
-            var ordered = Array(repeating: "", count: chunks.count)
-            var finished = 0
-            for try await (index, result) in group {
-                ordered[index] = result
-                finished += 1
-                if finished % 2 == 0 { await Task.yield() }
-                if next < chunks.count {
-                    let i = next
-                    let chunk = chunks[i]
-                    next += 1
-                    group.addTask { (i, try await self.translateText(chunk, excluding: excluding)) }
-                }
-            }
-            return ordered.joined(separator: "\n\n")
-        }
+        try await translationPipelineCoordinator.translateLongText(text, maxChunkChars: maxChunkChars, excluding: excluding)
     }
 
-    /// 机器初译（排除 AI）→ 按块 AI 审校润色。用于「更高质量重新翻译」
     func translateLongTextWithAIRefinement(
         _ text: String,
         maxChunkChars: Int = 1600
     ) async throws -> String {
-        guard !aiProviders.isEmpty else {
-            throw TranslationError.apiError("更高质量重译需要配置 AI 服务商")
-        }
-        let chunks = Self.splitTextIntoChunks(text, maxChars: maxChunkChars)
-        guard !chunks.isEmpty else { return "" }
-        // 初译不用 AI，避免「AI 译完再 AI 审」叠床架屋；审校专用 AI
-        let draftExclude: Set<TranslationEngine> = [.ai]
-        var refined: [String] = []
-        refined.reserveCapacity(chunks.count)
-        for chunk in chunks {
-            let draft = try await translateText(chunk, excluding: draftExclude)
-            let polished = try await refineTranslation(source: chunk, initial: draft)
-            refined.append(polished)
-        }
-        lastUsedTranslationEngine = .ai
-        return refined.joined(separator: "\n\n")
-    }
-
-    /// 对照原文审校初译；Prompt 可在设置中编辑
-    func refineTranslation(source: String, initial: String) async throws -> String {
-        let src = source.trimmingCharacters(in: .whitespacesAndNewlines)
-        let draft = initial.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !src.isEmpty else { return draft }
-        if draft.isEmpty {
-            return try await translateText(src, excluding: [])
-        }
-        let lang = targetLanguage
-        let template = translationRefinementPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? AppStore.defaultTranslationRefinementPrompt
-            : translationRefinementPrompt
-        var prompt = template
-            .replacingOccurrences(of: "{{lang}}", with: lang.promptLabel)
-            .replacingOccurrences(of: "{{source}}", with: src)
-            .replacingOccurrences(of: "{{SOURCE_TEXT}}", with: src)
-            .replacingOccurrences(of: "{{translation}}", with: draft)
-            .replacingOccurrences(of: "{{INITIAL_TRANSLATION}}", with: draft)
-            .replacingOccurrences(of: "{{GLOSSARY}}", with: "")
-        if !template.contains("{{source}}") && !template.contains("{{SOURCE_TEXT}}") {
-            prompt += "\n\n【原文】\n" + src
-        }
-        if !template.contains("{{translation}}") && !template.contains("{{INITIAL_TRANSLATION}}") {
-            prompt += "\n\n【初译】\n" + draft
-        }
-        let preferred = defaultTranslationProviderID ?? defaultSummaryProviderID
-        let (result, _) = try await callAIWithFailover(
-            preferredID: preferred,
-            probeText: src,
-            maxTokens: 4096,
-            buildPrompt: { prompt }
-        )
-        let cleaned = result.trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned.isEmpty ? draft : cleaned
+        try await translationPipelineCoordinator.translateLongTextWithAIRefinement(text, maxChunkChars: maxChunkChars)
     }
 
     static func splitTextIntoChunks(_ text: String, maxChars: Int) -> [String] {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-        if trimmed.count <= maxChars { return [trimmed] }
-        var chunks: [String] = []
-        var current = ""
-        for para in trimmed.components(separatedBy: CharacterSet.newlines) {
-            let p = para.trimmingCharacters(in: .whitespaces)
-            if p.isEmpty { continue }
-            if current.isEmpty {
-                if p.count > maxChars { chunks.append(contentsOf: splitBySentence(p, maxChars: maxChars)) }
-                else { current = p }
-            } else if current.count + p.count + 1 <= maxChars {
-                current += "\n" + p
-            } else {
-                chunks.append(current)
-                if p.count > maxChars {
-                    chunks.append(contentsOf: splitBySentence(p, maxChars: maxChars))
-                    current = ""
-                } else { current = p }
-            }
-        }
-        if !current.isEmpty { chunks.append(current) }
-        return chunks
+        TranslationPipelineCoordinator.splitTextIntoChunks(text, maxChars: maxChars)
     }
 
-    private static func splitBySentence(_ text: String, maxChars: Int) -> [String] {
-        var result: [String] = []
-        var current = ""
-        let separators = CharacterSet(charactersIn: ".!?。！？\n")
-        var buffer = ""
-        for ch in text {
-            buffer.append(ch)
-            if String(ch).rangeOfCharacter(from: separators) != nil {
-                if current.count + buffer.count <= maxChars { current += buffer }
-                else {
-                    if !current.isEmpty { result.append(current) }
-                    current = buffer
-                }
-                buffer = ""
-            }
-        }
-        if !buffer.isEmpty {
-            if current.count + buffer.count <= maxChars { current += buffer }
-            else {
-                if !current.isEmpty { result.append(current) }
-                current = buffer
-            }
-        }
-        if !current.isEmpty { result.append(current) }
-        var final: [String] = []
-        for piece in result {
-            if piece.count <= maxChars { final.append(piece) }
-            else {
-                var start = piece.startIndex
-                while start < piece.endIndex {
-                    let end = piece.index(start, offsetBy: maxChars, limitedBy: piece.endIndex) ?? piece.endIndex
-                    final.append(String(piece[start..<end]))
-                    start = end
-                }
-            }
-        }
-        return final
-    }
 
     /// 合并内置默认与已存预设（保证内置始终存在）
     func ensureSummaryPromptPresets() {
@@ -3100,85 +2221,68 @@ class AppStore: AIService.Runtime {
 若用户使用中文，优先用中文回复。
 """
 
-/// 已配置 API Key 的 Provider（对话页仅允许选用这些）
-var chatCapableProviders: [AIProvider] {
-    aiProviders.filter { !loadAIKeys(for: $0.id).isEmpty }
-}
+    /// 已配置 API Key 的 Provider（对话页仅允许选用这些）
+    var chatCapableProviders: [AIProvider] {
+        aiProviders.filter { !loadAIKeys(for: $0.id).isEmpty }
+    }
 
-@discardableResult
-func createChatConversation(providerID: UUID? = nil, model: String? = nil) -> ChatConversation {
-    aiChatCoordinator.createChatConversation(providerID: providerID, model: model)
-}
+    @discardableResult
+    func createChatConversation(providerID: UUID? = nil, model: String? = nil) -> ChatConversation {
+        aiChatCoordinator.createChatConversation(providerID: providerID, model: model)
+    }
 
-func deleteChatConversation(_ id: UUID) {
-    aiChatCoordinator.deleteChatConversation(id)
-}
+    func deleteChatConversation(_ id: UUID) {
+        aiChatCoordinator.deleteChatConversation(id)
+    }
 
-func deleteChatConversations(at offsets: IndexSet) {
-    aiChatCoordinator.deleteChatConversations(at: offsets)
-}
+    func deleteChatConversations(at offsets: IndexSet) {
+        aiChatCoordinator.deleteChatConversations(at: offsets)
+    }
 
-func clearAllChatConversations() {
-    aiChatCoordinator.clearAllChatConversations()
-}
+    func clearAllChatConversations() {
+        aiChatCoordinator.clearAllChatConversations()
+    }
 
-func renameChatConversation(_ id: UUID, to title: String) {
-    aiChatCoordinator.renameChatConversation(id, to: title)
-}
+    func renameChatConversation(_ id: UUID, to title: String) {
+        aiChatCoordinator.renameChatConversation(id, to: title)
+    }
 
-func setChatProvider(conversationID: UUID, providerID: UUID, model: String? = nil) {
-    aiChatCoordinator.setChatProvider(conversationID: conversationID, providerID: providerID, model: model)
-}
+    func setChatProvider(conversationID: UUID, providerID: UUID, model: String? = nil) {
+        aiChatCoordinator.setChatProvider(conversationID: conversationID, providerID: providerID, model: model)
+    }
 
-func setChatModel(conversationID: UUID, model: String) {
-    aiChatCoordinator.setChatModel(conversationID: conversationID, model: model)
-}
+    func setChatModel(conversationID: UUID, model: String) {
+        aiChatCoordinator.setChatModel(conversationID: conversationID, model: model)
+    }
 
-func clearChatMessages(_ conversationID: UUID) {
-    aiChatCoordinator.clearChatMessages(conversationID)
-}
+    func clearChatMessages(_ conversationID: UUID) {
+        aiChatCoordinator.clearChatMessages(conversationID)
+    }
 
-/// 发送用户消息并请求回复；仅可使用已配置 Key 的 Provider
-func sendChatMessage(conversationID: UUID, text: String) async throws {
-    try await aiChatCoordinator.sendChatMessage(conversationID: conversationID, text: text)
-}
+    /// 发送用户消息并请求回复；仅可使用已配置 Key 的 Provider
+    func sendChatMessage(conversationID: UUID, text: String) async throws {
+        try await aiChatCoordinator.sendChatMessage(conversationID: conversationID, text: text)
+    }
 
-func callAIChatWithProviderKeys(
-    provider: AIProvider,
-    messages: [(role: ChatRole, content: String)],
-    maxTokens: Int
-) async throws -> String {
-    let allKeys = loadAIKeys(for: provider.id)
-    guard !allKeys.isEmpty else { throw TranslationError.apiError("未配置 API Key") }
-    var book = aiKeyCooldown[provider.id] ?? KeyCooldownBook()
-    let keys = book.availableKeys(from: allKeys)
-    let start = (aiKeyRoundRobin[provider.id] ?? 0) % keys.count
-    var lastError: Error = TranslationError.apiError("全部 Key 失败")
-    for offset in 0..<keys.count {
-        let idx = (start + offset) % keys.count
-        let key = keys[idx]
-        do {
-            let raw = try await callAIChat(messages: messages, provider: provider, apiKey: key, maxTokens: maxTokens)
+    func callAIChatWithProviderKeys(
+        provider: AIProvider,
+        messages: [(role: ChatRole, content: String)],
+        maxTokens: Int
+    ) async throws -> String {
+        try await apiKeyCoordinator.callWithAIKeys(providerID: provider.id) { key in
+            let raw = try await callAIChat(
+                messages: messages,
+                provider: provider,
+                apiKey: key,
+                maxTokens: maxTokens
+            )
             let text = AIResponseSanitizer.stripThinking(raw)
             if text.isEmpty || Self.looksLikeAIErrorResponse(text) {
-                book.mark(key, kind: .other)
-                aiKeyCooldown[provider.id] = book
-                lastError = TranslationError.apiError(text.isEmpty ? "空响应" : text)
-                continue
+                throw TranslationError.apiError(text.isEmpty ? "空响应" : text)
             }
-            aiKeyRoundRobin[provider.id] = (allKeys.firstIndex(of: key) ?? idx) + 1
-            aiKeyCooldown[provider.id] = book
             return text
-        } catch {
-            lastError = error
-            book.mark(key, kind: Self.keyFailureKind(error))
-            aiKeyCooldown[provider.id] = book
-            continue
         }
     }
-    aiKeyCooldown[provider.id] = book
-    throw lastError
-}
 
     private func seedSampleData() {}
 }
