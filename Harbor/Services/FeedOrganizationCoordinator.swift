@@ -248,5 +248,25 @@ final class FeedOrganizationCoordinator {
             }
         }
     }
+
+    func setFeedSummaryPreset(_ feedID: UUID, presetID: String) {
+        guard let idx = store.feeds.firstIndex(where: { $0.id == feedID }) else { return }
+        store.feeds[idx].summaryPromptPresetID = presetID
+        store.saveToStorage()
+    }
+
+    func setUseFullContentURLPrefix(_ feedID: UUID, enabled: Bool) {
+        guard let idx = store.feeds.firstIndex(where: { $0.id == feedID }) else { return }
+        store.feeds[idx].useFullContentURLPrefix = enabled
+        recordFeed(store.feeds[idx])
+        store.saveToStorage()
+    }
+
+    func markFaviconFetchDone(_ feedID: UUID) {
+        guard let idx = store.feeds.firstIndex(where: { $0.id == feedID }) else { return }
+        guard !store.feeds[idx].faviconFetchDone else { return }
+        store.feeds[idx].faviconFetchDone = true
+        store.saveToStorage()
+    }
 }
 

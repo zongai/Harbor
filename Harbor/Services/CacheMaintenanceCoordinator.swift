@@ -115,4 +115,26 @@ final class CacheMaintenanceCoordinator {
             }
         }
     }
+
+    func purgeOldReadArticles() {
+        let days = max(0, store.readRetentionDays)
+        guard days > 0 else { return }
+        let cutoff = Date().addingTimeInterval(-TimeInterval(days) * 24 * 3600)
+        var changed = false
+        for i in store.feeds.indices {
+            let before = store.feeds[i].articles.count
+            store.feeds[i].articles.removeAll { article in
+                guard article.isRead else { return false }
+                if article.isFavorite { return false }
+                if let date = article.publishedDate { return date < cutoff }
+                return true
+            }
+            if store.feeds[i].articles.count != before {
+                store.feeds[i].unreadCount = store.feeds[i].articles.filter { !$0.isRead }.count
+                changed = true
+            }
+        }
+        if changed { store.saveToStorage() }
+    }
 }
+

@@ -898,24 +898,7 @@ class AppStore: AIService.Runtime {
     }
 
     func purgeOldReadArticles() {
-        let days = max(0, readRetentionDays)
-        guard days > 0 else { return }
-        let cutoff = Date().addingTimeInterval(-TimeInterval(days) * 24 * 3600)
-        var changed = false
-        for i in feeds.indices {
-            let before = feeds[i].articles.count
-            feeds[i].articles.removeAll { article in
-                guard article.isRead else { return false }
-                if article.isFavorite { return false }
-                if let date = article.publishedDate { return date < cutoff }
-                return true
-            }
-            if feeds[i].articles.count != before {
-                feeds[i].unreadCount = feeds[i].articles.filter { !$0.isRead }.count
-                changed = true
-            }
-        }
-        if changed { saveToStorage() }
+        cacheMaintenanceCoordinator.purgeOldReadArticles()
     }
 
     func pruneFullContentCache() {
@@ -1327,11 +1310,7 @@ class AppStore: AIService.Runtime {
 
 
     func setFeedSummaryPreset(_ feedID: UUID, presetID: String) {
-        guard let idx = feeds.firstIndex(where: { $0.id == feedID }) else { return }
-        var feed = feeds[idx]
-        feed.summaryPromptPresetID = presetID
-        feeds[idx] = feed
-        saveToStorage()
+        feedOrganizationCoordinator.setFeedSummaryPreset(feedID, presetID: presetID)
     }
 
     func renameFeed(_ feedID: UUID, to name: String) {
@@ -1340,96 +1319,43 @@ class AppStore: AIService.Runtime {
 
 
     func setFeedFetchFullContent(_ feedID: UUID, enabled: Bool) {
-        guard let idx = feeds.firstIndex(where: { $0.id == feedID }) else { return }
-        var feed = feeds[idx]
-        feed.fetchFullContentEnabled = enabled
-        feeds[idx] = feed
-        saveToStorage()
+        feedOrganizationCoordinator.setFetchFullContent(feedID, enabled: enabled)
     }
 
     func setFeedFetchComments(_ feedID: UUID, enabled: Bool) {
-        guard let idx = feeds.firstIndex(where: { $0.id == feedID }) else { return }
-        var feed = feeds[idx]
-        feed.fetchCommentsEnabled = enabled
-        feeds[idx] = feed
-        saveToStorage()
+        feedOrganizationCoordinator.setFetchComments(feedID, enabled: enabled)
     }
 
     func setFeedAutoTranslate(_ feedID: UUID, enabled: Bool) {
-        guard let idx = feeds.firstIndex(where: { $0.id == feedID }) else { return }
-        var feed = feeds[idx]
-        feed.autoTranslateEnabled = enabled
-        feeds[idx] = feed
-        saveToStorage()
+        feedOrganizationCoordinator.setAutoTranslate(feedID, enabled: enabled)
     }
 
     func setFeedUseFullContentURLPrefix(_ feedID: UUID, enabled: Bool) {
-        guard let idx = feeds.firstIndex(where: { $0.id == feedID }) else { return }
-        var feed = feeds[idx]
-        feed.useFullContentURLPrefix = enabled
-        feeds[idx] = feed
-        saveToStorage()
+        feedOrganizationCoordinator.setUseFullContentURLPrefix(feedID, enabled: enabled)
     }
 
     /// 根据全局开关、源开关与前缀，生成实际抓取 URL；缓存仍用原始 article.link
     /// 兼容旧调用：返回同步可解析的第一个直接 URL（解锁 API 需异步 resolve）
     func fullContentFetchURL(for article: Article) -> String {
-        let original = article.link.trimmingCharacters(in: .whitespacesAndNewlines)
-        for c in fullContentFetchCandidates(for: article) {
-            if case .direct(let u) = c { return u }
-        }
-        return original
+        articleContentCoordinator.fullContentFetchURL(for: article)
     }
 
     /// 全文抓取候选 URL（仅直接拼接/编码；不含需 POST 的解锁项）
     func fullContentFetchURLs(for article: Article) -> [String] {
-        fullContentFetchCandidates(for: article).compactMap {
-            if case .direct(let u) = $0 { return u }
-            return nil
-        }
+        articleContentCoordinator.fullContentFetchURLs(for: article)
     }
 
     /// 全文抓取候选（含解锁 API）；启用前缀时按列表顺序，失败可依次尝试
     func fullContentFetchCandidates(for article: Article) -> [FullContentFetchCandidate] {
-        let original = article.link.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !original.isEmpty else { return [] }
-        guard fullContentURLPrefixEnabled else { return [.direct(url: original)] }
-        guard let feed = feeds.first(where: { $0.id == article.feedID }),
-              feed.useFullContentURLPrefix else { return [.direct(url: original)] }
-
-        ensureFullContentURLPrefixesSeeded()
-        var out: [FullContentFetchCandidate] = []
-        var seen = Set<String>()
-        for entry in fullContentURLPrefixes where entry.isEnabled {
-            let p = entry.prefix.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !p.isEmpty else { continue }
-            switch entry.mode {
-            case .unlockAPI:
-                let key = "unlock:" + p + "|" + original
-                if seen.insert(key).inserted {
-                    out.append(.unlockAPI(endpoint: p, articleURL: original))
-                }
-            case .append, .encode:
-                let built = entry.apply(to: original)
-                if seen.insert(built).inserted {
-                    out.append(.direct(url: built))
-                }
-            }
-        }
-        return out.isEmpty ? [.direct(url: original)] : out
+        articleContentCoordinator.fullContentFetchCandidates(for: article)
     }
 
     func markFaviconFetchDone(_ feedID: UUID) {
-        guard let idx = feeds.firstIndex(where: { $0.id == feedID }) else { return }
-        guard !feeds[idx].faviconFetchDone else { return }
-        var feed = feeds[idx]
-        feed.faviconFetchDone = true
-        feeds[idx] = feed
-        saveToStorage()
+        feedOrganizationCoordinator.markFaviconFetchDone(feedID)
     }
 
     func isFullContentEnabled(for article: Article) -> Bool {
-        feeds.first(where: { $0.id == article.feedID })?.fetchFullContentEnabled ?? true
+        articleContentCoordinator.isFullContentEnabled(for: article)
     }
 
     func isCommentsEnabled(for article: Article) -> Bool {
