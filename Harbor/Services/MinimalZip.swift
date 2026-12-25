@@ -277,11 +277,11 @@ enum MinimalZip {
             }
 
             // 4) 构造目标 URL 并标准化，必须在解压目录以内。
-            //    路径尚未写盘，故用 standardizingPath() 比较字符串前缀，
+            //    路径尚未写盘，故用 standardizedFileURL 比较字符串前缀，
             //    并配合前面已拦截的 .. 段与绝对路径，形成多重防线。
             let dest = directory.appendingPathComponent(trimmed, isDirectory: false)
-            let destStandardized = dest.standardizingPath.path
-            let dirStandardized = directory.standardizingPath.path
+            let destStandardized = dest.standardizedFileURL.path
+            let dirStandardized = directory.standardizedFileURL.path
             guard destStandardized.hasPrefix(dirStandardized + "/") || destStandardized == dirStandardized else {
                 throw BookImportError.unzipFailed("条目逃出解压目录：\(e.name)")
             }

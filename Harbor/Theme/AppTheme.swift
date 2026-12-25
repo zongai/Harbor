@@ -686,6 +686,47 @@ enum AppTypography {
         }
     }
 
+    /// UIKit 侧使用的 UIFont（SelectableTextViews / UITextView 属性）
+    static func uiFont(size: CGFloat, weight: Font.Weight, family: AppFontFamily, textStyle: UIFont.TextStyle = .body) -> UIFont {
+        let resolved = scaled(size, textStyle: textStyle)
+        let uiWeight: UIFont.Weight = {
+            switch weight {
+            case .ultraLight: return .ultraLight
+            case .thin: return .thin
+            case .light: return .light
+            case .regular: return .regular
+            case .medium: return .medium
+            case .semibold: return .semibold
+            case .bold: return .bold
+            case .heavy: return .heavy
+            case .black: return .black
+            default: return .regular
+            }
+        }()
+        switch family {
+        case .system:
+            return UIFont.systemFont(ofSize: resolved, weight: uiWeight)
+        case .pingFangSC:
+            let name: String
+            switch weight {
+            case .bold, .heavy, .black, .semibold: name = "PingFangSC-Semibold"
+            case .medium: name = "PingFangSC-Medium"
+            default: name = "PingFangSC-Regular"
+            }
+            return UIFont(name: name, size: resolved) ?? UIFont.systemFont(ofSize: resolved, weight: uiWeight)
+        case .songti:
+            let name = "STSongti-SC-Regular"
+            return UIFont(name: name, size: resolved) ?? UIFont.systemFont(ofSize: resolved, weight: uiWeight)
+        case .heiti:
+            let name: String
+            switch weight {
+            case .bold, .heavy, .black, .semibold: name = "STHeitiSC-Medium"
+            default: name = "STHeitiSC-Light"
+            }
+            return UIFont(name: name, size: resolved) ?? UIFont.systemFont(ofSize: resolved, weight: uiWeight)
+        }
+    }
+
     static let titleTracking: CGFloat = -0.8
     static let sectionTracking: CGFloat = 0.6
     static let bodyTracking: CGFloat = 0.3

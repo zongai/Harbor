@@ -121,7 +121,7 @@ struct SelectableParagraphView: UIViewRepresentable {
         // Dynamic Type: scale user/base size with system content size category
         let scaledSize = UIFontMetrics(forTextStyle: metricsStyle).scaledValue(for: fontSize)
         // 正文与标题按 appFontFamily 生成 UIFont，保留 Dynamic Type；代码块仍用等宽字体
-        let font = AppTypography.font(
+        let font = AppTypography.uiFont(
             size: CGFloat(scaledSize),
             weight: weight,
             family: appFontFamily,

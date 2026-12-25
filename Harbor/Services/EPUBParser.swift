@@ -228,6 +228,12 @@ enum EPUBParser {
         for p in parts {
             url = url.appendingPathComponent(p, isDirectory: false)
         }
+        // 标准化后必须仍在 root 下（与 MinimalZip 解压护栏一致）
+        let rootPath = root.standardizedFileURL.path
+        let filePath = url.standardizedFileURL.path
+        guard filePath == rootPath || filePath.hasPrefix(rootPath + "/") else {
+            return nil
+        }
         if let data = try? Data(contentsOf: url), !data.isEmpty {
             return data
         }
