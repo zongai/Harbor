@@ -1,0 +1,13 @@
+name: Verify agent branches
+on:
+  push:
+    branches: ['ai/**']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash .harbor-agent/verify.sh
