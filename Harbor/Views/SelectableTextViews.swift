@@ -110,7 +110,7 @@ struct SelectableParagraphView: UIViewRepresentable {
         let ns = NSAttributedString(attributed)
         let mutable = NSMutableAttributedString(attributedString: ns)
         let full = NSRange(location: 0, length: mutable.length)
-        let weight: UIFont.Weight = (role == .heading) ? .semibold : .regular
+        let weight: Font.Weight = (role == .heading) ? .semibold : .regular
         let metricsStyle: UIFont.TextStyle = {
             switch role {
             case .heading: return .title2

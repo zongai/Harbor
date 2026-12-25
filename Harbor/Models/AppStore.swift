@@ -571,7 +571,7 @@ class AppStore: AIService.Runtime {
         pruneFullContentCache()
     }
 
-    static func canonicalLink(_ raw: String) -> String {
+    nonisolated static func canonicalLink(_ raw: String) -> String {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.hasSuffix("/") { s = String(s.dropLast()) }
         if let url = URL(string: s), var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {

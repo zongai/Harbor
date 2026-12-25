@@ -343,7 +343,8 @@ enum ICloudSyncService {
             tombstones: freshTombstones
         )
 
-        return trimSnapshot(result, dataSize: (try? JSONEncoder().encode(result)).count ?? 0)
+        let encoded = (try? JSONEncoder().encode(result)) ?? Data()
+        return trimSnapshot(result, dataSize: encoded.count)
     }
 
     // MARK: - 容量控制
@@ -411,10 +412,10 @@ enum ICloudSyncService {
                 fetchFullContentEnabled: fetchFullContentEnabled,
                 fetchCommentsEnabled: fetchCommentsEnabled,
                 faviconFetchDone: faviconFetchDone,
-                autoTranslateEnabled = autoTranslateEnabled,
-                useFullContentURLPrefix = useFullContentURLPrefix,
-                summaryPromptPresetID = summaryPromptPresetID,
-                sortOrder = sortOrder,
+                autoTranslateEnabled: autoTranslateEnabled,
+                useFullContentURLPrefix: useFullContentURLPrefix,
+                summaryPromptPresetID: summaryPromptPresetID,
+                sortOrder: sortOrder,
                 lastRefreshError: nil
             )
         }
