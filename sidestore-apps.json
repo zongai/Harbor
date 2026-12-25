@@ -17,7 +17,7 @@
       "size": 5504115
     },
     {
-      "file": "Harbor-1.3-134-build249.ipa",
+      "file": "Harbor-1.3-134-build251.ipa",
       "bundleIdentifier": "com.example.Harbor",
       "name": "Harbor Beta",
       "developerName": "zongai",
@@ -28,7 +28,7 @@
       "tintColor": "3478F6",
       "version": "1.3.134",
       "versionDate": "2026-12-25",
-      "versionDescription": "v1.3-134 (build 249)：多全文 URL 前缀与失败切换；解锁 API（freedium）；正文原子分块启发式。",
+      "versionDescription": "v1.3-134 (build 251)：多全文 URL 前缀与失败切换；解锁 API（freedium）；正文原子分块启发式。",
       "minOSVersion": "17.0",
       "size": 5504115
     }
