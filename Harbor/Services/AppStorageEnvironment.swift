@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - Ubiquitous KVS 抽象（生产 = NSUbiquitousKeyValueStore；测试 = 内存）
+// MARK: - Ubiquitous KVS 抽象（生产包装 NSUbiquitousKeyValueStore；测试 = 内存）
 
 protocol UbiquitousKeyValueStoring: AnyObject {
     func object(forKey aKey: String) -> Any?
@@ -12,11 +12,23 @@ protocol UbiquitousKeyValueStoring: AnyObject {
     func synchronize() -> Bool
 }
 
-extension NSUbiquitousKeyValueStore: UbiquitousKeyValueStoring {
-    // 显式满足协议；data(forKey:) 在部分 SDK 上为非协议成员，需桥接
-    public func data(forKey aKey: String) -> Data? {
-        object(forKey: aKey) as? Data
+/// 生产：包装系统 KVS（避免 extension 在部分 SDK 上的协议一致性问题）
+final class SystemUbiquitousKeyValueStore: UbiquitousKeyValueStoring {
+    private let store: NSUbiquitousKeyValueStore
+
+    init(_ store: NSUbiquitousKeyValueStore = .default) {
+        self.store = store
     }
+
+    func object(forKey aKey: String) -> Any? { store.object(forKey: aKey) }
+    func data(forKey aKey: String) -> Data? { store.object(forKey: aKey) as? Data }
+    func set(_ anObject: Any?, forKey aKey: String) { store.set(anObject, forKey: aKey) }
+    func removeObject(forKey aKey: String) { store.removeObject(forKey: aKey) }
+    func dictionaryRepresentation() -> [String: Any] { store.dictionaryRepresentation }
+    func synchronize() -> Bool { store.synchronize() }
+
+    /// 供 NotificationCenter 使用真实对象
+    var notificationObject: AnyObject { store }
 }
 
 /// 测试用内存 KVS（不触碰真实 iCloud）
@@ -115,7 +127,7 @@ struct AppStorageEnvironment: @unchecked Sendable {
             fileRoot: root,
             defaults: .standard,
             keychainService: "com.example.Harbor.keys",
-            iCloudStore: NSUbiquitousKeyValueStore.default
+            iCloudStore: SystemUbiquitousKeyValueStore(.default)
         )
     }
 
@@ -125,7 +137,6 @@ struct AppStorageEnvironment: @unchecked Sendable {
             .appendingPathComponent("HarborTests-\(label)", isDirectory: true)
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let suiteName = "HarborTests.\(label)"
-        // 清空可能残留的 suite
         UserDefaults().removePersistentDomain(forName: suiteName)
         let defaults = UserDefaults(suiteName: suiteName) ?? UserDefaults()
         return AppStorageEnvironment(

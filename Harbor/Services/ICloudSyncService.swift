@@ -251,9 +251,12 @@ enum ICloudSyncService {
     }
 
     static func startObserving(_ handler: @escaping () -> Void) -> NSObjectProtocol {
-        NotificationCenter.default.addObserver(
+        // 观察真实系统 KVS（测试环境为内存 KVS，不会收到系统通知，无副作用）
+        let notifObject: Any? = (store as? SystemUbiquitousKeyValueStore)?.notificationObject
+            ?? NSUbiquitousKeyValueStore.default
+        return NotificationCenter.default.addObserver(
             forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
-            object: store,
+            object: notifObject,
             queue: .main
         ) { _ in
             handler()
