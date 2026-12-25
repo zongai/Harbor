@@ -14,15 +14,8 @@ final class AIChatCoordinator {
     /// 当前打开的对话（所有者）
     var activeID: UUID?
 
-    /// 发送消息中的会话任务；新发送或删除会话时取消
-    private var sendTask: Task<Void, Never>?
-
     init(store: AppStore) {
         self.store = store
-    }
-
-    deinit {
-        sendTask?.cancel()
     }
 
     // MARK: - 加载 / 持久化
@@ -62,10 +55,6 @@ final class AIChatCoordinator {
     }
 
     func deleteChatConversation(_ id: UUID) {
-        if activeID == id {
-            sendTask?.cancel()
-            sendTask = nil
-        }
         conversations.removeAll { $0.id == id }
         if activeID == id {
             activeID = conversations.first?.id
@@ -75,11 +64,7 @@ final class AIChatCoordinator {
 
     func deleteChatConversations(at offsets: IndexSet) {
         let sorted = conversations
-        let ids = Set(offsets.map { sorted[$0].id })
-        if let active = activeID, ids.contains(active) {
-            sendTask?.cancel()
-            sendTask = nil
-        }
+        let ids = offsets.map { sorted[$0].id }
         conversations.removeAll { ids.contains($0.id) }
         if let active = activeID, ids.contains(active) {
             activeID = conversations.first?.id
@@ -88,8 +73,6 @@ final class AIChatCoordinator {
     }
 
     func clearAllChatConversations() {
-        sendTask?.cancel()
-        sendTask = nil
         conversations = []
         activeID = nil
         persist()
@@ -134,21 +117,21 @@ final class AIChatCoordinator {
 
     // MARK: - 发送消息
 
-    /// 发送用户消息并请求回复。Task 由本协调器持有；删除会话或 clear 时取消。
+    /// 发送用户消息并请求回复；仅可使用已配置 Key 的 Provider
     func sendChatMessage(conversationID: UUID, text: String) async throws {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         guard let idx = conversations.firstIndex(where: { $0.id == conversationID }) else {
-            throw AIServiceError.invalidResponse
+            throw TranslationError.apiError("对话不存在")
         }
 
         var conv = conversations[idx]
         let userMsg = ChatMessage(role: .user, content: trimmed)
         conv.messages.append(userMsg)
-        conv.updatedAt = Date()
         if conv.title == "新对话" {
             conv.title = String(trimmed.prefix(24))
         }
+        conv.updatedAt = Date()
         conversations[idx] = conv
         persist()
 
@@ -156,56 +139,78 @@ final class AIChatCoordinator {
             ?? store.defaultChatProviderID
             ?? store.chatCapableProviders.first?.id
         guard let providerID,
-              let resolved = store.aiProviders.first(where: { $0.id == providerID }),
-              store.chatCapableProviders.contains(where: { $0.id == providerID }) else {
-            if let i = conversations.firstIndex(where: { $0.id == conversationID }) {
-                conversations[i].messages.append(
-                    ChatMessage(role: .assistant, content: "请先在设置中配置可用的 AI Provider API Key。")
-                )
-                conversations[i].updatedAt = Date()
-                persist()
-            }
-            throw AIServiceError.missingAPIKey
+              let provider = store.chatCapableProviders.first(where: { $0.id == providerID })
+                ?? store.aiProviders.first(where: { $0.id == providerID }),
+              !store.loadAIKeys(for: provider.id).isEmpty else {
+            var c = conversations[idx]
+            c.messages.append(ChatMessage(
+                role: .assistant,
+                content: "未配置可用的 AI Provider 或 API Key。请到设置 → AI 设置中添加。",
+                isError: true
+            ))
+            c.updatedAt = Date()
+            conversations[idx] = c
+            persist()
+            throw TranslationError.noProvider
         }
 
-        if let i = conversations.firstIndex(where: { $0.id == conversationID }) {
-            conversations[i].providerID = resolved.id
-        }
+        var resolved: AIProvider = {
+            if store.chatCapableProviders.contains(where: { $0.id == provider.id }) { return provider }
+            return store.chatCapableProviders.first ?? provider
+        }()
 
         let sessionModel = (conversations.first(where: { $0.id == conversationID })?.model
             ?? resolved.model
             ?? resolved.availableModels.first)
-        var provider = resolved
         if let sessionModel, !sessionModel.isEmpty {
-            provider.model = sessionModel
+            resolved.model = sessionModel
+        }
+        if let i = conversations.firstIndex(where: { $0.id == conversationID }) {
+            conversations[i].providerID = resolved.id
         }
 
+        var history: [(role: ChatRole, content: String)] = []
+        let system = conv.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !system.isEmpty {
+            history.append((.system, system))
+        }
         let recent = (conversations.first(where: { $0.id == conversationID })?.messages ?? conv.messages)
-            .suffix(24)
-            .map { (role: $0.role, content: $0.content) }
+            .filter { !$0.isError }
+            .suffix(40)
+        for m in recent {
+            history.append((m.role, m.content))
+        }
 
         do {
             let reply = try await store.callAIChatWithProviderKeys(
-                provider: provider,
-                messages: Array(recent),
-                maxTokens: 4096
+                provider: resolved,
+                messages: history,
+                maxTokens: 2048
             )
-            guard !Task.isCancelled else { return }
+            let assistant = ChatMessage(
+                role: .assistant,
+                content: reply,
+                providerID: resolved.id,
+                providerName: "\(resolved.name) · \(resolved.model)"
+            )
             if let i = conversations.firstIndex(where: { $0.id == conversationID }) {
                 var c = conversations[i]
-                c.messages.append(ChatMessage(role: .assistant, content: reply))
+                c.messages.append(assistant)
                 c.updatedAt = Date()
                 conversations[i] = c
                 conversations.sort { $0.updatedAt > $1.updatedAt }
                 persist()
             }
         } catch {
-            guard !Task.isCancelled else { return }
             if let i = conversations.firstIndex(where: { $0.id == conversationID }) {
                 var c = conversations[i]
-                c.messages.append(
-                    ChatMessage(role: .assistant, content: "回复失败：\(error.localizedDescription)")
-                )
+                c.messages.append(ChatMessage(
+                    role: .assistant,
+                    content: error.localizedDescription,
+                    providerID: resolved.id,
+                    providerName: resolved.name,
+                    isError: true
+                ))
                 c.updatedAt = Date()
                 conversations[i] = c
                 persist()
