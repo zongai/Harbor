@@ -524,6 +524,12 @@ class AppStore: AIService.Runtime {
     /// 全文抓取协调器（从 AppStore 迁出的独立职责）
     /// 文章状态协调器（已读/收藏/索引，从 AppStore 迁出的独立职责）
     private(set) var articleStateCoordinator: ArticleStateCoordinator!
+    /// 多 Key 读写 / 轮换 / 失败标记
+    private(set) var apiKeyCoordinator: APIKeyCoordinator!
+    /// 兴趣打分 / 不感兴趣
+    private(set) var interestCoordinator: InterestCoordinator!
+    /// 分组与源级开关
+    private(set) var feedOrganizationCoordinator: FeedOrganizationCoordinator!
 
     /// 已读链接集（转发给 articleStateCoordinator）
     var readArticleLinks: Set<String> {
@@ -554,6 +560,9 @@ class AppStore: AIService.Runtime {
         aiChatCoordinator = AIChatCoordinator(store: self)
         cacheMaintenanceCoordinator = CacheMaintenanceCoordinator(store: self)
         articleStateCoordinator = ArticleStateCoordinator(store: self)
+        apiKeyCoordinator = APIKeyCoordinator()
+        interestCoordinator = InterestCoordinator(store: self)
+        feedOrganizationCoordinator = FeedOrganizationCoordinator(store: self)
 
         loadFromStorage()
 
@@ -1562,59 +1571,29 @@ class AppStore: AIService.Runtime {
 
     /// 同组内重排：source/destination 为该组可见列表中的下标
     func reorderFeeds(groupID: UUID?, from source: IndexSet, to destination: Int) {
-        var ids = feeds
-            .filter { feed in
-                if let groupID { return feed.groupID == groupID }
-                return feed.groupID == nil || !groups.contains(where: { $0.id == feed.groupID })
-            }
-            .sorted { $0.sortOrder < $1.sortOrder || ($0.sortOrder == $1.sortOrder && $0.title < $1.title) }
-            .map(\.id)
-        ids.move(fromOffsets: source, toOffset: destination)
-        for (order, id) in ids.enumerated() {
-            guard let idx = feeds.firstIndex(where: { $0.id == id }) else { continue }
-            var f = feeds[idx]
-            f.sortOrder = order
-            feeds[idx] = f
-        }
-        saveToStorage()
+        feedOrganizationCoordinator.reorderFeeds(groupID: groupID, from: source, to: destination)
     }
+
 
     func addGroup(name: String) {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        if groups.contains(where: { $0.name == trimmed }) { return }
-        let order = (groups.map(\.sortOrder).max() ?? -1) + 1
-        let g = FeedGroup(name: trimmed, sortOrder: order)
-        groups.append(g)
-        SyncMetaStore.recordGroupUpsert(groupID: g.id, name: g.name)
-        saveToStorage()
+        feedOrganizationCoordinator.addGroup(name: name)
     }
+
 
     func renameGroup(_ id: UUID, to name: String) {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let idx = groups.firstIndex(where: { $0.id == id }) else { return }
-        groups[idx].name = trimmed
-        SyncMetaStore.recordGroupUpsert(groupID: id, name: trimmed)
-        saveToStorage()
+        feedOrganizationCoordinator.renameGroup(id, to: name)
     }
+
 
     func deleteGroup(_ id: UUID) {
-        let allowDelete = !(iCloudSyncCoordinator?.feedsLoadFailed ?? false)
-        for i in feeds.indices where feeds[i].groupID == id { feeds[i].groupID = nil }
-        groups.removeAll { $0.id == id }
-        SyncMetaStore.recordGroupDeletion(groupID: id, allowed: allowDelete)
-        saveToStorage()
+        feedOrganizationCoordinator.deleteGroup(id)
     }
 
+
     func moveFeed(_ feedID: UUID, toGroup groupID: UUID?) {
-        guard let idx = feeds.firstIndex(where: { $0.id == feedID }) else { return }
-        feeds[idx].groupID = groupID
-        let key = Self.canonicalLink(feeds[idx].url)
-        if !key.isEmpty {
-            SyncMetaStore.recordFeedUpsert(canonicalURL: key)
-        }
-        saveToStorage()
+        feedOrganizationCoordinator.moveFeed(feedID, toGroup: groupID)
     }
+
 
     func group(for feed: RSSFeed) -> FeedGroup? {
         guard let gid = feed.groupID else { return nil }
@@ -1862,14 +1841,13 @@ class AppStore: AIService.Runtime {
     }
 
     func toggleGroupCollapsed(_ groupID: UUID?) {
-        if let id = groupID {
-            if collapsedGroupIDs.contains(id) { collapsedGroupIDs.remove(id) }
-            else { collapsedGroupIDs.insert(id) }
+        if let groupID {
+            feedOrganizationCoordinator.toggleGroupCollapsed(groupID)
         } else {
-            isUngroupedCollapsed.toggle()
+            feedOrganizationCoordinator.toggleUngroupedCollapsed()
         }
-        persistCollapsedGroups()
     }
+
 
     private func persistCollapsedGroups() {
         FeedRepository.saveCollapsedState(groupIDs: collapsedGroupIDs, isUngroupedCollapsed: isUngroupedCollapsed)
@@ -2060,87 +2038,27 @@ class AppStore: AIService.Runtime {
 
     /// 读取某 Provider 的全部 Key（兼容旧版单 Key）
     func loadAIKeys(for providerID: UUID) -> [String] {
-        let multiKey = "ai_keys_\(providerID.uuidString)"
-        if let raw = Keychain.load(key: multiKey), !raw.isEmpty,
-           let data = raw.data(using: .utf8),
-           let arr = try? JSONDecoder().decode([String].self, from: data) {
-            return arr.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        }
-        // 兼容旧单 Key
-        let legacy = Keychain.load(key: "ai_key_\(providerID.uuidString)") ?? ""
-        let one = legacy.trimmingCharacters(in: .whitespacesAndNewlines)
-        return one.isEmpty ? [] : [one]
+        apiKeyCoordinator.loadAIKeys(for: providerID)
     }
 
+
     func saveAIKeys(for providerID: UUID, keys: [String]) {
-        let cleaned = keys.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        let multiKey = "ai_keys_\(providerID.uuidString)"
-        let legacyKey = "ai_key_\(providerID.uuidString)"
-        if cleaned.isEmpty {
-            Keychain.delete(key: multiKey)
-            Keychain.delete(key: legacyKey)
-            return
-        }
-        if let data = try? JSONEncoder().encode(cleaned), let raw = String(data: data, encoding: .utf8) {
-            Keychain.save(key: multiKey, value: raw)
-        }
-        // 同步首个 Key 到旧字段，兼容未升级逻辑
-        Keychain.save(key: legacyKey, value: cleaned[0])
+        apiKeyCoordinator.saveAIKeys(for: providerID, keys: keys)
     }
+
 
     
     // MARK: - DeepL 多 Key
 
     func loadDeepLKeys() -> [String] {
-        let multiKey = "deepl_translate_keys"
-        if let raw = Keychain.load(key: multiKey), !raw.isEmpty {
-            if let data = raw.data(using: .utf8),
-               let arr = try? JSONDecoder().decode([String].self, from: data) {
-                return arr.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-            }
-            // 兼容误存成换行拼接
-            let parts = raw.components(separatedBy: CharacterSet.newlines)
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-            if parts.count > 1 { return parts }
-        }
-        let legacy = Keychain.load(key: "deepl_translate_key") ?? ""
-        let legacyParts = legacy.components(separatedBy: CharacterSet.newlines)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        if legacyParts.count > 1 { return legacyParts }
-        let one = legacy.trimmingCharacters(in: .whitespacesAndNewlines)
-        return one.isEmpty ? [] : [one]
+        apiKeyCoordinator.loadDeepLKeys()
     }
 
+
     func saveDeepLKeys(_ keys: [String]) {
-        var seen = Set<String>()
-        let cleaned = keys
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .filter { seen.insert($0).inserted }
-        let multiKey = "deepl_translate_keys"
-        let legacyKey = "deepl_translate_key"
-        if cleaned.isEmpty {
-            Keychain.delete(key: multiKey)
-            Keychain.delete(key: legacyKey)
-            return
-        }
-        guard let data = try? JSONEncoder().encode(cleaned),
-              let raw = String(data: data, encoding: .utf8) else {
-            Keychain.save(key: legacyKey, value: cleaned.joined(separator: "\n"))
-            return
-        }
-        Keychain.save(key: multiKey, value: raw)
-        Keychain.save(key: legacyKey, value: cleaned[0])
-        // 回读校验：钥匙串同步竞态时再强制写一次
-        if loadDeepLKeys() != cleaned {
-            Keychain.delete(key: multiKey)
-            Keychain.delete(key: legacyKey)
-            Keychain.save(key: multiKey, value: raw)
-            Keychain.save(key: legacyKey, value: cleaned[0])
-        }
+        apiKeyCoordinator.saveDeepLKeys(keys)
     }
+
 
     // MARK: - Google / Microsoft 多 Key
 
@@ -2148,20 +2066,24 @@ class AppStore: AIService.Runtime {
     private var microsoftKeyRoundRobin: Int = 0
 
     func loadGoogleKeys() -> [String] {
-        loadMultiKeys(multiKey: "google_translate_keys", legacyKey: "google_translate_key")
+        apiKeyCoordinator.loadGoogleKeys()
     }
+
 
     func saveGoogleKeys(_ keys: [String]) {
-        saveMultiKeys(keys, multiKey: "google_translate_keys", legacyKey: "google_translate_key")
+        apiKeyCoordinator.saveGoogleKeys(keys)
     }
+
 
     func loadMicrosoftKeys() -> [String] {
-        loadMultiKeys(multiKey: "microsoft_translate_keys", legacyKey: "microsoft_translate_key")
+        apiKeyCoordinator.loadMicrosoftKeys()
     }
 
+
     func saveMicrosoftKeys(_ keys: [String]) {
-        saveMultiKeys(keys, multiKey: "microsoft_translate_keys", legacyKey: "microsoft_translate_key")
+        apiKeyCoordinator.saveMicrosoftKeys(keys)
     }
+
 
     private func loadMultiKeys(multiKey: String, legacyKey: String) -> [String] {
         if let raw = Keychain.load(key: multiKey), !raw.isEmpty,
@@ -2206,27 +2128,16 @@ class AppStore: AIService.Runtime {
 
     /// Microsoft：多 Key 轮询，自动跳过无效/限流 Key
     func translateWithMicrosoft(_ text: String, targetLang: String) async throws -> String {
-        let allKeys = loadMicrosoftKeys()
-        guard !allKeys.isEmpty else { throw TranslationError.apiError("未配置 Microsoft API Key") }
-        let keys = microsoftKeyCooldown.availableKeys(from: allKeys)
         let region = microsoftTranslateRegion
-        let start = microsoftKeyRoundRobin % keys.count
-        var lastError: Error = TranslationError.apiError("Microsoft 全部 Key 不可用")
-        for offset in 0..<keys.count {
-            let idx = (start + offset) % keys.count
-            let key = keys[idx]
-            do {
-                let out = try await MicrosoftTranslate.translate(text: text, apiKey: key, region: region, targetLang: targetLang)
-                microsoftKeyRoundRobin = (allKeys.firstIndex(of: key) ?? idx) + 1
-                return out
-            } catch {
-                lastError = error
-                microsoftKeyCooldown.mark(key, kind: Self.keyFailureKind(error))
-                continue
-            }
+        return try await apiKeyCoordinator.translateWithMicrosoftKeys(
+            text: text,
+            targetLang: targetLang,
+            region: region
+        ) { text, key, region, lang in
+            try await MicrosoftTranslate.translate(text: text, apiKey: key, region: region, targetLang: lang)
         }
-        throw lastError
     }
+
 
 
     // MARK: - DeepL 多 Key 调度
@@ -2496,13 +2407,9 @@ class AppStore: AIService.Runtime {
     private var aiKeyRoundRobin: [UUID: Int] = [:]
 
     func nextAIKey(for providerID: UUID) -> String? {
-        let keys = loadAIKeys(for: providerID)
-        guard !keys.isEmpty else { return nil }
-        let start = aiKeyRoundRobin[providerID] ?? 0
-        let idx = start % keys.count
-        aiKeyRoundRobin[providerID] = idx + 1
-        return keys[idx]
+        apiKeyCoordinator.nextAIKey(for: providerID)
     }
+
 
     /// 多 Key 轮询：自动跳过冷却中的无效/限流 Key
     func callAIWithProviderKeys(
@@ -2511,45 +2418,22 @@ class AppStore: AIService.Runtime {
         maxTokens: Int,
         modelOverride: String? = nil
     ) async throws -> String {
-        let allKeys = loadAIKeys(for: provider.id)
-        guard !allKeys.isEmpty else { throw TranslationError.apiError("未配置 API Key") }
-        var book = aiKeyCooldown[provider.id] ?? KeyCooldownBook()
-        let keys = book.availableKeys(from: allKeys)
-        let start = (aiKeyRoundRobin[provider.id] ?? 0) % keys.count
-        var lastError: Error = TranslationError.apiError("全部 Key 失败")
-        for offset in 0..<keys.count {
-            let idx = (start + offset) % keys.count
-            let key = keys[idx]
-            do {
-                let raw = try await callAI(
-                    prompt: prompt,
-                    provider: provider,
-                    apiKey: key,
-                    maxTokens: maxTokens,
-                    modelOverride: modelOverride
-                )
-                let text = AIResponseSanitizer.stripThinking(raw)
-                if text.isEmpty || Self.looksLikeAIErrorResponse(text) {
-                    // 内容像错误：标记短暂冷却并换 Key
-                    book.mark(key, kind: .other)
-                    aiKeyCooldown[provider.id] = book
-                    lastError = TranslationError.apiError(text.isEmpty ? "空响应" : text)
-                    continue
-                }
-                aiKeyRoundRobin[provider.id] = (allKeys.firstIndex(of: key) ?? idx) + 1
-                aiKeyCooldown[provider.id] = book
-                return text
-            } catch {
-                lastError = error
-                let kind = Self.keyFailureKind(error)
-                book.mark(key, kind: kind)
-                aiKeyCooldown[provider.id] = book
-                continue
+        try await apiKeyCoordinator.callWithAIKeys(providerID: provider.id) { key in
+            let raw = try await callAI(
+                prompt: prompt,
+                provider: provider,
+                apiKey: key,
+                maxTokens: maxTokens,
+                modelOverride: modelOverride
+            )
+            let text = AIResponseSanitizer.stripThinking(raw)
+            if text.isEmpty || Self.looksLikeAIErrorResponse(text) {
+                throw TranslationError.apiError(text.isEmpty ? "空响应" : text)
             }
+            return text
         }
-        aiKeyCooldown[provider.id] = book
-        throw lastError
     }
+
 
     /// 模型路由：短文本 + 已配置 economyModel 时用便宜模型；解释等强制强模型
     func resolvedModel(for provider: AIProvider, probeText: String, preferStrong: Bool) -> String? {
@@ -3443,32 +3327,9 @@ class AppStore: AIService.Runtime {
 
     /// 从标题+摘要提取简易词元（中文双字 + 英文词）
     static func interestTokens(from text: String) -> [String] {
-        let plain = HTMLUtils.stripTags(text).lowercased()
-        var tokens: [String] = []
-        var seen = Set<String>()
-        let letters = plain.unicodeScalars.map { Character($0) }
-        // 英文词
-        let eng = plain.replacingOccurrences(of: #"[^a-z0-9\s]"#, with: " ", options: .regularExpression)
-        for w in eng.split(whereSeparator: { $0.isWhitespace }) {
-            let s = String(w)
-            guard s.count >= 3, seen.insert(s).inserted else { continue }
-            tokens.append(s)
-        }
-        // 中文双字
-        let chars = Array(plain).filter { ch in
-            ch.unicodeScalars.allSatisfy { s in
-                (s.value >= 0x4E00 && s.value <= 0x9FFF)
-            }
-        }
-        if chars.count >= 2 {
-            for i in 0..<(chars.count - 1) {
-                let bi = String(chars[i]) + String(chars[i + 1])
-                if seen.insert(bi).inserted { tokens.append(bi) }
-            }
-        }
-        _ = letters
-        return Array(tokens.prefix(40))
+        InterestCoordinator.interestTokens(from: text)
     }
+
 
     /// 全库搜索：默认仅标题+摘要（`includeFullText` 为 true 时才扫正文）
     func searchArticles(query: String, limit: Int = 50, includeFullText: Bool = false) -> [Article] {
@@ -3482,119 +3343,31 @@ class AppStore: AIService.Runtime {
 
     /// 兴趣分可解释：命中的正/负向词
     func interestExplanation(for article: Article) -> String? {
-        guard smartInterestFilterEnabled, !interestWeights.isEmpty else { return nil }
-        // 高分且非低分场景不计算，降低列表滚动开销
-        if let s = article.interestScore, s >= lowInterestThreshold + 0.05 { return nil }
-        let tokens = Self.interestTokens(from: article.title + " " + article.summary)
-        var pos: [(String, Double)] = []
-        var neg: [(String, Double)] = []
-        for t in tokens {
-            guard let w = interestWeights[t] else { continue }
-            if w > 0.05 { pos.append((t, w)) }
-            else if w < -0.05 { neg.append((t, w)) }
-        }
-        pos.sort { $0.1 > $1.1 }
-        neg.sort { $0.1 < $1.1 }
-        var parts: [String] = []
-        if let s = article.interestScore {
-            parts.append(String(format: "兴趣分 %.0f%%", s * 100))
-        }
-        if !neg.isEmpty {
-            let words = neg.prefix(4).map(\.0).joined(separator: "、")
-            parts.append("降权：\(words)")
-        }
-        if !pos.isEmpty {
-            let words = pos.prefix(4).map(\.0).joined(separator: "、")
-            parts.append("加权：\(words)")
-        }
-        if article.interestScore != nil, article.interestScore! < lowInterestThreshold {
-            parts.append("低于阈值，可能沉底或自动已读")
-        }
-        guard parts.count > 1 || (article.interestScore != nil && (!pos.isEmpty || !neg.isEmpty)) else {
-            if let s = article.interestScore {
-                return String(format: "兴趣分 %.0f%%（无关键词命中，中性）", s * 100)
-            }
-            return nil
-        }
-        return parts.joined(separator: " · ")
+        interestCoordinator.interestExplanation(for: article)
     }
+
 
     func scoreInterest(for article: Article) -> Double {
-        guard !interestWeights.isEmpty else { return 0.5 }
-        let tokens = Self.interestTokens(from: article.title + " " + article.summary)
-        guard !tokens.isEmpty else { return 0.5 }
-        var sum = 0.0
-        var hit = 0
-        for t in tokens {
-            if let w = interestWeights[t] {
-                sum += w
-                hit += 1
-            }
-        }
-        if hit == 0 { return 0.45 }
-        let avg = sum / Double(hit)
-        // 映射到 0～1
-        return min(1, max(0, 0.5 + avg * 0.5))
+        interestCoordinator.scoreInterest(for: article)
     }
 
+
     func applyInterestScoring(toFeed feedID: UUID? = nil) {
-        guard smartInterestFilterEnabled else { return }
-        let targets: [Int]
-        if let feedID, let i = feeds.firstIndex(where: { $0.id == feedID }) {
-            targets = [i]
-        } else {
-            targets = Array(feeds.indices)
-        }
-        var changed = false
-        for i in targets {
-            for j in feeds[i].articles.indices {
-                let article = feeds[i].articles[j]
-                let score = scoreInterest(for: article)
-                if feeds[i].articles[j].interestScore != score {
-                    feeds[i].articles[j].interestScore = score
-                    changed = true
-                }
-                if autoMarkLowInterestRead,
-                   !article.isFavorite,
-                   !article.isRead,
-                   score < lowInterestThreshold {
-                    feeds[i].articles[j].isRead = true
-                    articleStateCoordinator.rememberReadLink(feeds[i].articles[j].link)
-                    changed = true
-                }
-            }
-            feeds[i].unreadCount = feeds[i].articles.filter { !$0.isRead }.count
-        }
-        if changed { saveToStorage() }
+        interestCoordinator.applyInterestScoring(toFeed: feedID)
     }
+
 
     /// 用户点「不感兴趣」：降权相关词、标已读
     func markNotInterested(_ article: Article) {
-        let tokens = Self.interestTokens(from: article.title + " " + article.summary)
-        for t in tokens {
-            let cur = interestWeights[t] ?? 0
-            interestWeights[t] = max(-2.0, cur - 0.35)
-        }
-        // 收藏正向信号：打开/收藏可在别处加分；这里只处理负反馈
-        markAsRead(article)
-        if let i = feeds.firstIndex(where: { $0.id == article.feedID }),
-           let j = feeds[i].articles.firstIndex(where: { $0.id == article.id }) {
-            feeds[i].articles[j].interestScore = scoreInterest(for: feeds[i].articles[j])
-        }
-        persistSettings()
-        saveToStorage()
+        interestCoordinator.markNotInterested(article)
     }
+
 
     /// 正向反馈（收藏时调用）
     func boostInterest(from article: Article) {
-        let tokens = Self.interestTokens(from: article.title + " " + article.summary)
-        for t in tokens.prefix(12) {
-            let cur = interestWeights[t] ?? 0
-            interestWeights[t] = min(2.0, cur + 0.25)
-        }
-        // 仅写设置（含兴趣权重）；不触发全量 feeds encode（由 scheduleFeedsPersist 合并）
-        SettingsRepository.save(makePersistedSettings())
+        interestCoordinator.boostInterest(from: article)
     }
+
 
     func setFeedSummaryPreset(_ feedID: UUID, presetID: String) {
         guard let idx = feeds.firstIndex(where: { $0.id == feedID }) else { return }
@@ -3605,21 +3378,9 @@ class AppStore: AIService.Runtime {
     }
 
     func renameFeed(_ feedID: UUID, to name: String) {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let idx = feeds.firstIndex(where: { $0.id == feedID }) else { return }
-        // 整元素重写，确保 @Observable 能追踪到 feeds 变化并刷新列表
-        var feed = feeds[idx]
-        feed.title = trimmed
-        for j in feed.articles.indices {
-            feed.articles[j].feedTitle = trimmed
-        }
-        feeds[idx] = feed
-        let key = Self.canonicalLink(feed.url)
-        if !key.isEmpty {
-            SyncMetaStore.recordFeedUpsert(canonicalURL: key)
-        }
-        saveToStorage()
+        feedOrganizationCoordinator.renameFeed(feedID, to: name)
     }
+
 
     func setFeedFetchFullContent(_ feedID: UUID, enabled: Bool) {
         guard let idx = feeds.firstIndex(where: { $0.id == feedID }) else { return }
