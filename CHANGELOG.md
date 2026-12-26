@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.3-135
+
+### 修复（feature/harbor-refactor · R00–R07）
+- iCloud：删除/改名墓碑同步、设置与折叠 LWW 时间戳
+- 已读/收藏：字典合并、SyncMeta 防抖、短哈希压缩与容量淘汰
+- 网络：LimitedURLSession 全路径迁移、响应大小上限、跨源敏感头剥离
+- IPv6：inet_pton 分类（展开回环/ULA/mapped）
+- MinimalZip：inflate 死循环防护；测试与 PersistenceQueue 恢复
+- 阅读位置：停止用 progress×100 冒充段落索引
+
+### 未完成（不阻塞本构建）
+- R08 段落锚点 scroll 恢复 UI
+- R09 对话/设置失败三态备份
+
 ## [1.3-134] - 2026-12-23
 
 相对：`v1.3-133`
