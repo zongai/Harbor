@@ -155,17 +155,12 @@ enum OfflineCache {
             let feeds = try JSONDecoder().decode([RSSFeed].self, from: data)
             return .success(feeds)
         } catch {
-            // 磁盘损坏：不覆盖原文件。若 UD 回退可读且（按 mtime）不旧于磁盘，则采用 UD 并写回新文件。
+            // 磁盘损坏：先备份原文件，再尝试 UD 回退；无可用 UD 时返回 failure 且不覆盖原件
+            _ = backupFeedsFile()
             if let udData = AppStorageEnvironment.defaults.data(forKey: "feeds"),
                let feeds = try? JSONDecoder().decode([RSSFeed].self, from: udData) {
-                let diskDate = (try? fm.attributesOfItem(atPath: feedsFileURL.path)[.modificationDate] as? Date) ?? .distantPast
-                // UD 无独立 mtime；仅当磁盘文件明显损坏时用 UD 恢复到新路径，保留损坏文件备份
-                _ = backupFeedsFile()
-                // 写到临时成功路径：直接 saveFeeds 会覆盖 — 任务要求不覆盖损坏原件直至备份
-                // 已 backup，允许 saveFeeds 写主文件
                 saveFeeds(feeds)
                 AppStorageEnvironment.defaults.removeObject(forKey: "feeds")
-                _ = diskDate
                 return .success(feeds)
             }
             return .failure(error)

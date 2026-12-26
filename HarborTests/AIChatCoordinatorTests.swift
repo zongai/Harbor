@@ -4,6 +4,16 @@ import XCTest
 @MainActor
 final class AIChatCoordinatorTests: XCTestCase {
 
+    override func setUp() {
+        super.setUp()
+        AppStorageEnvironment.install(AppStorageEnvironment.makeEphemeral(label: "AIChat_\(name)"))
+    }
+
+    override func tearDown() {
+        AppStorageEnvironment.reset()
+        super.tearDown()
+    }
+
     private func makeStore() -> AppStore {
         AppStore()
     }
@@ -22,6 +32,7 @@ final class AIChatCoordinatorTests: XCTestCase {
     }
 
     func testRenameAndDeletePersistOwnership() {
+        // 若 loadFromStorage/seed 注入额外会话导致删除后非空，属 R09 对话状态隔离问题
         let store = makeStore()
         let coord = store.aiChatCoordinator!
         let conv = coord.createChatConversation()

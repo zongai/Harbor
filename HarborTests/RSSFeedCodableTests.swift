@@ -22,7 +22,7 @@ final class RSSFeedCodableTests: XCTestCase {
           "link": "https://example.com/article/1",
           "summary": "A sample summary.",
           "content": "<p>Full article content</p>",
-          "publishedDate": "2024-01-15T08:00:00Z",
+          "publishedDate": 1705305600,
           "isRead": false,
           "isFavorite": true,
           "translatedTitle": "示例文章",
@@ -38,7 +38,7 @@ final class RSSFeedCodableTests: XCTestCase {
           "highlights": []
         }
       ],
-      "lastFetched": "2024-01-15T09:00:00Z",
+      "lastFetched": 1705309200,
       "groupID": null,
       "fetchFullContentEnabled": true,
       "fetchCommentsEnabled": false,

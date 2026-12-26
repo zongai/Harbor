@@ -276,7 +276,7 @@ enum ReadingTheme: String, CaseIterable, Codable, Identifiable {
         background: Color(hex: "F0F3EB"),
         cardBackground: Color(hex: "F8FAF5"),
         primaryText: Color(hex: "243024"),
-        secondaryText: Color(hex: "66735E"),
+        secondaryText: Color(hex: "55634F"),
         accent: Color(hex: "4F7348"),
         accentSoft: Color(hex: "DCE8D6"),
         divider: Color(hex: "D7E0D0"),
