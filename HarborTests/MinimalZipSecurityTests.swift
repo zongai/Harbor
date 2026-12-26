@@ -4,57 +4,74 @@ import XCTest
 @MainActor
 final class MinimalZipSecurityTests: XCTestCase {
 
+    /// 最小合法 store ZIP（本地头 + 中央目录 + EOCD）
     private static func makeStoreZip(entries: [(name: String, data: Data)]) -> Data {
         var out = Data()
-        var offsets: [UInt32] = []
+        var localOffsets: [UInt32] = []
+
         for (name, data) in entries {
-            offsets.append(UInt32(out.count))
-            let nameData = name.data(using: .utf8)!
-            out.append(contentsOf: [0x50, 0x4B, 0x03, 0x04])
-            out.append(contentsOf: [20, 0])
-            out.append(contentsOf: [0, 0])
-            out.append(contentsOf: [0, 0]) // method store
-            out.append(contentsOf: [0, 0, 0, 0, 0, 0, 0, 0])
+            localOffsets.append(UInt32(out.count))
+            let nameData = Data(name.utf8)
+            // Local file header
+            out.append(contentsOf: [0x50, 0x4B, 0x03, 0x04]) // sig
+            out.append(contentsOf: UInt16(20).littleEndianBytes) // version needed
+            out.append(contentsOf: UInt16(0).littleEndianBytes)  // flags
+            out.append(contentsOf: UInt16(0).littleEndianBytes)  // method store
+            out.append(contentsOf: UInt16(0).littleEndianBytes)  // time
+            out.append(contentsOf: UInt16(0).littleEndianBytes)  // date
+            out.append(contentsOf: UInt32(0).littleEndianBytes)  // crc
             out.append(contentsOf: UInt32(data.count).littleEndianBytes)
             out.append(contentsOf: UInt32(data.count).littleEndianBytes)
             out.append(contentsOf: UInt16(nameData.count).littleEndianBytes)
-            out.append(contentsOf: UInt16(0).littleEndianBytes)
+            out.append(contentsOf: UInt16(0).littleEndianBytes) // extra
             out.append(nameData)
             out.append(data)
         }
-        let centralOffset = UInt32(out.count)
+
+        let centralStart = UInt32(out.count)
         for (i, (name, data)) in entries.enumerated() {
-            let nameData = name.data(using: .utf8)!
-            out.append(contentsOf: [0x50, 0x4B, 0x01, 0x02])
-            out.append(contentsOf: [20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+            let nameData = Data(name.utf8)
+            out.append(contentsOf: [0x50, 0x4B, 0x01, 0x02]) // central sig
+            out.append(contentsOf: UInt16(20).littleEndianBytes) // ver made by
+            out.append(contentsOf: UInt16(20).littleEndianBytes) // ver needed
+            out.append(contentsOf: UInt16(0).littleEndianBytes)  // flags
+            out.append(contentsOf: UInt16(0).littleEndianBytes)  // method
+            out.append(contentsOf: UInt16(0).littleEndianBytes)  // time
+            out.append(contentsOf: UInt16(0).littleEndianBytes)  // date
+            out.append(contentsOf: UInt32(0).littleEndianBytes)  // crc
             out.append(contentsOf: UInt32(data.count).littleEndianBytes)
             out.append(contentsOf: UInt32(data.count).littleEndianBytes)
             out.append(contentsOf: UInt16(nameData.count).littleEndianBytes)
-            out.append(contentsOf: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-            out.append(contentsOf: offsets[i].littleEndianBytes)
+            out.append(contentsOf: UInt16(0).littleEndianBytes) // extra
+            out.append(contentsOf: UInt16(0).littleEndianBytes) // comment
+            out.append(contentsOf: UInt16(0).littleEndianBytes) // disk start
+            out.append(contentsOf: UInt16(0).littleEndianBytes) // int attr
+            out.append(contentsOf: UInt32(0).littleEndianBytes) // ext attr
+            out.append(contentsOf: localOffsets[i].littleEndianBytes)
             out.append(nameData)
         }
-        let centralSize = UInt32(out.count) - centralOffset
-        out.append(contentsOf: [0x50, 0x4B, 0x05, 0x06])
-        out.append(contentsOf: [0, 0, 0, 0])
+        let centralSize = UInt32(out.count) - centralStart
+        out.append(contentsOf: [0x50, 0x4B, 0x05, 0x06]) // EOCD
+        out.append(contentsOf: UInt16(0).littleEndianBytes) // disk
+        out.append(contentsOf: UInt16(0).littleEndianBytes) // start disk
         out.append(contentsOf: UInt16(entries.count).littleEndianBytes)
         out.append(contentsOf: UInt16(entries.count).littleEndianBytes)
         out.append(contentsOf: centralSize.littleEndianBytes)
-        out.append(contentsOf: centralOffset.littleEndianBytes)
-        out.append(contentsOf: [0, 0])
+        out.append(contentsOf: centralStart.littleEndianBytes)
+        out.append(contentsOf: UInt16(0).littleEndianBytes) // comment len
         return out
     }
 
     func testPathTraversalRejected() {
         let zip = Self.makeStoreZip(entries: [(name: "../evil.txt", data: Data("x".utf8))])
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("zip-trav-\(UUID().uuidString)")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("zip-trav-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         XCTAssertThrowsError(try MinimalZip.extract(from: zip, to: dir))
     }
 
     func testAbsolutePathRejected() {
         let zip = Self.makeStoreZip(entries: [(name: "/tmp/x.txt", data: Data("x".utf8))])
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("zip-abs-\(UUID().uuidString)")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("zip-abs-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         XCTAssertThrowsError(try MinimalZip.extract(from: zip, to: dir))
     }
@@ -62,11 +79,11 @@ final class MinimalZipSecurityTests: XCTestCase {
     func testNormalExtractWorks() throws {
         let payload = Data("hello harbor".utf8)
         let zip = Self.makeStoreZip(entries: [(name: "a.txt", data: payload)])
-        // 先验证解析；再解压到全新目录（extract 失败时会删目标，避免 NSError 冒泡成测试失败噪音）
         let entries = try MinimalZip.entries(from: zip)
         XCTAssertEqual(entries.count, 1)
         XCTAssertEqual(entries[0].name, "a.txt")
         XCTAssertEqual(entries[0].data, payload)
+
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("zip-ok-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         try MinimalZip.extract(entries: entries, to: dir)
@@ -75,14 +92,15 @@ final class MinimalZipSecurityTests: XCTestCase {
     }
 
     func testInflateCorruptDoesNotHang() {
-        let name = "x.txt"
-        let nameData = name.data(using: .utf8)!
+        let nameData = Data("x.txt".utf8)
         var out = Data()
         out.append(contentsOf: [0x50, 0x4B, 0x03, 0x04])
-        out.append(contentsOf: [20, 0])
-        out.append(contentsOf: [0, 0])
+        out.append(contentsOf: UInt16(20).littleEndianBytes)
+        out.append(contentsOf: UInt16(0).littleEndianBytes)
         out.append(contentsOf: UInt16(8).littleEndianBytes) // deflate
-        out.append(contentsOf: [0, 0, 0, 0, 0, 0, 0, 0])
+        out.append(contentsOf: UInt16(0).littleEndianBytes)
+        out.append(contentsOf: UInt16(0).littleEndianBytes)
+        out.append(contentsOf: UInt32(0).littleEndianBytes)
         let garbage = Data((0..<200).map { UInt8($0 & 0xff) })
         out.append(contentsOf: UInt32(garbage.count).littleEndianBytes)
         out.append(contentsOf: UInt32(10_000).littleEndianBytes)
@@ -90,9 +108,10 @@ final class MinimalZipSecurityTests: XCTestCase {
         out.append(contentsOf: UInt16(0).littleEndianBytes)
         out.append(nameData)
         out.append(garbage)
+        // EOCD pointing past local only (no central) → local fallback path
         out.append(contentsOf: [0x50, 0x4B, 0x05, 0x06])
         out.append(contentsOf: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("zip-stall-\(UUID().uuidString)")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("zip-stall-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let start = Date()
         XCTAssertThrowsError(try MinimalZip.extract(from: out, to: dir))
