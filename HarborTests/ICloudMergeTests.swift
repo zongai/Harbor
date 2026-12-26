@@ -35,7 +35,6 @@ final class ICloudMergeTests: XCTestCase {
     }
 
     func testDeletionDoesNotResurrect() {
-        XCTExpectFailure("待 R02 修复：无记录时间戳用 Date() 会压过墓碑")
         let url = "https://ex.com/a.xml"
         let t0 = Date(timeIntervalSince1970: 1000)
         let t1 = Date(timeIntervalSince1970: 2000)
@@ -100,5 +99,37 @@ final class ICloudMergeTests: XCTestCase {
         let remote = snap(groups: [g2])
         let m = ICloudSyncService.mergeSnapshots(local: local, remote: remote, deviceID: "d")
         XCTAssertEqual(m.groups.count, 2)
+    }
+
+    /// 无真实操作时间（distantPast）的订阅不能压过更晚的墓碑
+    func testUnrecordedFeedLosesToTombstone() {
+        let url = "https://ex.com/upgrade.xml"
+        let delAt = Date(timeIntervalSince1970: 5000)
+        let local = snap(feeds: [feedRec(url: url, title: "Old", updatedAt: .distantPast)])
+        let remote = snap(
+            feeds: [],
+            tombs: [ICloudSyncService.Tombstone(id: UUID(), kind: "feed", deletedAt: delAt, deviceID: "r", key: AppStore.canonicalLink(url))]
+        )
+        let m = ICloudSyncService.mergeSnapshots(local: local, remote: remote, deviceID: "x")
+        let hit = m.feeds.first { AppStore.canonicalLink($0.url) == AppStore.canonicalLink(url) }
+        XCTAssertNotNil(hit)
+        XCTAssertTrue(hit!.deleted, "无记录时间戳不得复活已删除订阅")
+    }
+
+    /// 删后重加：实体 updatedAt 晚于 deletedAt 时保留
+    func testDeleteThenReaddKeepsNewerEntity() {
+        let url = "https://ex.com/readd.xml"
+        let delAt = Date(timeIntervalSince1970: 1000)
+        let addAt = Date(timeIntervalSince1970: 2000)
+        let local = snap(
+            feeds: [feedRec(url: url, title: "New", updatedAt: addAt)],
+            tombs: [ICloudSyncService.Tombstone(id: UUID(), kind: "feed", deletedAt: delAt, deviceID: "a", key: AppStore.canonicalLink(url))]
+        )
+        let remote = snap(feeds: [], tombs: local.tombstones)
+        let m = ICloudSyncService.mergeSnapshots(local: local, remote: remote, deviceID: "x")
+        let hit = m.feeds.first { AppStore.canonicalLink($0.url) == AppStore.canonicalLink(url) }
+        XCTAssertNotNil(hit)
+        XCTAssertFalse(hit!.deleted)
+        XCTAssertEqual(hit!.title, "New")
     }
 }

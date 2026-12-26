@@ -160,6 +160,8 @@ enum ICloudSyncService {
 
     struct SnapshotV2: Codable {
         var version: Int = 2
+        /// 结构版本：>=3 起订阅无记录时间戳视为 distantPast；旧包解码后馈时间会被压成 distantPast
+        var structureVersion: Int = 3
         var updatedAt: Date
         var deviceID: String
         var feeds: [FeedRecordV2]
@@ -178,13 +180,14 @@ enum ICloudSyncService {
         var capacityExceeded: Bool = false
 
         enum CodingKeys: String, CodingKey {
-            case version, updatedAt, deviceID, feeds, groups, settingsData
+            case version, structureVersion, updatedAt, deviceID, feeds, groups, settingsData
             case readLinks, favoriteLinks, collapsedGroupIDs, isUngroupedCollapsed
             case tombstones, readFlags, favoriteFlags, capacityExceeded
         }
 
         init(
             version: Int = 2,
+            structureVersion: Int = 3,
             updatedAt: Date,
             deviceID: String,
             feeds: [FeedRecordV2],
@@ -200,6 +203,7 @@ enum ICloudSyncService {
             capacityExceeded: Bool = false
         ) {
             self.version = version
+            self.structureVersion = structureVersion
             self.updatedAt = updatedAt
             self.deviceID = deviceID
             self.feeds = feeds
@@ -218,6 +222,7 @@ enum ICloudSyncService {
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 2
+            structureVersion = try c.decodeIfPresent(Int.self, forKey: .structureVersion) ?? 2
             updatedAt = try c.decode(Date.self, forKey: .updatedAt)
             deviceID = try c.decodeIfPresent(String.self, forKey: .deviceID) ?? ""
             feeds = try c.decodeIfPresent([FeedRecordV2].self, forKey: .feeds) ?? []
@@ -234,6 +239,19 @@ enum ICloudSyncService {
         }
     }
 
+    
+    /// 旧结构版本（无 structureVersion 或 <3）的订阅时间戳按 distantPast 处理
+    static func normalizeLegacyTimestamps(_ snap: SnapshotV2) -> SnapshotV2 {
+        guard snap.structureVersion < 3 else { return snap }
+        var s = snap
+        s.feeds = s.feeds.map { f in
+            var x = f
+            x.updatedAt = .distantPast
+            return x
+        }
+        return s
+    }
+
     // MARK: - Push / Pull (v2 preferred, v1 fallback)
 
     /// 最近一次推送是否因容量被拒绝（设置页提示）
@@ -245,7 +263,7 @@ enum ICloudSyncService {
     }
 
     /// 从 SyncMeta 构造推送用记录时间与墓碑
-    static func feedUpdatedAt(canonicalURL: String, fallback: Date = Date()) -> Date {
+    static func feedUpdatedAt(canonicalURL: String, fallback: Date = .distantPast) -> Date {
         let meta = SyncMetaStore.load()
         return meta.feeds[canonicalURL]?.updatedAt ?? fallback
     }
@@ -287,7 +305,8 @@ enum ICloudSyncService {
         let meta = SyncMetaStore.load()
         let feedRecords: [FeedRecordV2] = feeds.map { feed in
             let key = AppStore.canonicalLink(feed.url)
-            let ts = meta.feeds[key]?.updatedAt ?? now
+            // R02：无记录一律 distantPast，禁止用推送时刻污染时间戳
+            let ts = meta.feeds[key]?.updatedAt ?? .distantPast
             return FeedRecordV2(from: feed, updatedAt: ts, deleted: false)
         }
         let tombs = tombstones ?? snapshotTombstonesFromMeta()
@@ -295,11 +314,11 @@ enum ICloudSyncService {
         // 若 meta 无 flag，用集合回填为 true
         var readFlags = flags.read
         if readFlags.isEmpty {
-            readFlags = readLinks.map { FlagEntry(link: $0, value: true, updatedAt: now) }
+            readFlags = readLinks.map { FlagEntry(link: $0, value: true, updatedAt: .distantPast) }
         }
         var favFlags = flags.favorite
         if favFlags.isEmpty {
-            favFlags = favoriteLinks.map { FlagEntry(link: $0, value: true, updatedAt: now) }
+            favFlags = favoriteLinks.map { FlagEntry(link: $0, value: true, updatedAt: .distantPast) }
         }
         let trueReads = readFlags.filter(\.value).map(\.link)
         let trueFavs = favFlags.filter(\.value).map(\.link)
@@ -342,7 +361,7 @@ enum ICloudSyncService {
             if let local = lastLocalPushAt, snap.updatedAt <= local {
                 return nil
             }
-            return snap
+            return normalizeLegacyTimestamps(snap)
         }
         if let data = store.data(forKey: snapshotKeyV1),
            let v1 = try? JSONDecoder().decode(SnapshotV1.self, from: data) {
@@ -360,11 +379,11 @@ enum ICloudSyncService {
         store.synchronize()
         if let data = store.data(forKey: snapshotKeyV2),
            let snap = try? JSONDecoder().decode(SnapshotV2.self, from: data) {
-            return snap
+            return normalizeLegacyTimestamps(snap)
         }
         if let data = store.data(forKey: snapshotKeyV1),
            let v1 = try? JSONDecoder().decode(SnapshotV1.self, from: data) {
-            return upgradeV1(v1)
+            return normalizeLegacyTimestamps(upgradeV1(v1))
         }
         return nil
     }
@@ -429,6 +448,8 @@ enum ICloudSyncService {
         remote: SnapshotV2,
         deviceID: String
     ) -> SnapshotV2 {
+        let local = normalizeLegacyTimestamps(local)
+        let remote = normalizeLegacyTimestamps(remote)
         let now = Date()
         let cutoff = now.addingTimeInterval(-tombstoneRetentionDays)
 
@@ -486,20 +507,43 @@ enum ICloudSyncService {
         }
         mergedFeeds.sort { $0.sortOrder < $1.sortOrder || ($0.sortOrder == $1.sortOrder && $0.url < $1.url) }
 
-        // 分组：按 id 合并，同名两端都保留（D2）
-        var groupMap: [UUID: FeedGroup] = Dictionary(uniqueKeysWithValues: local.groups.map { ($0.id, $0) })
-        for g in remote.groups {
-            if groupMap[g.id] == nil {
-                groupMap[g.id] = g
-            } else if let tomb = tombByKey[g.id.uuidString], tomb.kind == "group", tomb.deletedAt >= (groupMap[g.id].map { _ in Date.distantPast } ?? .distantPast) {
-                groupMap.removeValue(forKey: g.id)
+        // 分组：按 id LWW（名称/排序用 SyncMeta 时间；无记录按 distantPast）
+        let groupMeta = SyncMetaStore.load().groups
+        func groupTime(_ id: UUID) -> Date {
+            groupMeta[id.uuidString]?.nameUpdatedAt ?? .distantPast
+        }
+        var groupMap: [UUID: FeedGroup] = [:]
+        let localG = Dictionary(uniqueKeysWithValues: local.groups.map { ($0.id, $0) })
+        let remoteG = Dictionary(uniqueKeysWithValues: remote.groups.map { ($0.id, $0) })
+        for id in Set(localG.keys).union(remoteG.keys) {
+            if let tomb = tombByKey[id.uuidString], tomb.kind == "group" {
+                let entityAt = max(
+                    localG[id].map { groupTime($0.id) } ?? .distantPast,
+                    remoteG[id].map { groupTime($0.id) } ?? .distantPast
+                )
+                if entityAt <= tomb.deletedAt {
+                    continue // 删除生效
+                }
+            }
+            if let l = localG[id], let r = remoteG[id] {
+                // 名称/排序：取较新一侧整组（时间来自 meta；两侧相同则偏 local）
+                groupMap[id] = groupTime(l.id) >= groupTime(r.id) ? l : r
+            } else if let l = localG[id] {
+                groupMap[id] = l
+            } else if let r = remoteG[id] {
+                groupMap[id] = r
             }
         }
+        // 清理仍被墓碑覆盖的分组
         for t in tombByKey.values where t.kind == "group" {
             if let id = UUID(uuidString: t.key ?? t.id.uuidString) {
-                groupMap.removeValue(forKey: id)
+                let entityAt = groupMap[id].map { groupTime($0.id) } ?? .distantPast
+                if entityAt <= t.deletedAt {
+                    groupMap.removeValue(forKey: id)
+                }
             }
         }
+
         let mergedGroups = groupMap.values.sorted { $0.sortOrder < $1.sortOrder || ($0.sortOrder == $1.sortOrder && $0.name < $1.name) }
 
         // 已读 / 收藏：Flag LWW，相等偏 true（D3）
@@ -531,6 +575,7 @@ enum ICloudSyncService {
         let mergedUngrouped = remote.updatedAt >= local.updatedAt ? remote.isUngroupedCollapsed : local.isUngroupedCollapsed
 
         let result = SnapshotV2(
+            structureVersion: max(local.structureVersion, remote.structureVersion, 3),
             updatedAt: max(local.updatedAt, remote.updatedAt, now),
             deviceID: deviceID,
             feeds: mergedFeeds,

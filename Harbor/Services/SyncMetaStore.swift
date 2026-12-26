@@ -205,3 +205,48 @@ enum SyncMetaStore {
         AppStorageEnvironment.defaults.removeObject(forKey: defaultsBackupKey)
     }
 }
+
+    // MARK: - Cloud import（应用合并结果；不受 suppressRecording 影响）
+
+    /// 将合并胜出的订阅时间戳、墓碑原样写入本地 SyncMeta（与用户操作记录分离）
+    static func applyCloudMergedState(
+        feeds: [(canonicalURL: String, updatedAt: Date, deleted: Bool)],
+        groups: [(id: String, name: String, nameUpdatedAt: Date, deleted: Bool)],
+        tombstones: [(kind: String, key: String, deletedAt: Date, deviceID: String)],
+        readFlags: [(link: String, value: Bool, updatedAt: Date)] = [],
+        favoriteFlags: [(link: String, value: Bool, updatedAt: Date)] = []
+    ) {
+        var meta = load()
+        for f in feeds {
+            let key = f.canonicalURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !key.isEmpty else { continue }
+            if f.deleted {
+                meta.feeds[key] = SyncMeta.FeedMeta(updatedAt: f.updatedAt, deletedAt: f.updatedAt)
+            } else {
+                meta.feeds[key] = SyncMeta.FeedMeta(updatedAt: f.updatedAt, deletedAt: nil)
+            }
+        }
+        for g in groups {
+            if g.deleted {
+                meta.groups[g.id] = SyncMeta.GroupMeta(name: g.name, nameUpdatedAt: g.nameUpdatedAt, deletedAt: g.nameUpdatedAt)
+            } else {
+                meta.groups[g.id] = SyncMeta.GroupMeta(name: g.name, nameUpdatedAt: g.nameUpdatedAt, deletedAt: nil)
+            }
+        }
+        // 用云端墓碑替换同 key 项
+        for t in tombstones {
+            meta.tombstones.removeAll { $0.kind == t.kind && $0.key == t.key }
+            meta.tombstones.append(SyncMeta.Tombstone(kind: t.kind, key: t.key, deletedAt: t.deletedAt, deviceID: t.deviceID))
+        }
+        for r in readFlags {
+            let key = r.link.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !key.isEmpty else { continue }
+            meta.read[key] = SyncMeta.FlagState(value: r.value, updatedAt: r.updatedAt)
+        }
+        for f in favoriteFlags {
+            let key = f.link.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !key.isEmpty else { continue }
+            meta.favorite[key] = SyncMeta.FlagState(value: f.value, updatedAt: f.updatedAt)
+        }
+        save(meta)
+    }

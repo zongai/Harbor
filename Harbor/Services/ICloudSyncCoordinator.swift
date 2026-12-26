@@ -148,7 +148,7 @@ final class ICloudSyncCoordinator {
         let tombs = ICloudSyncService.snapshotTombstonesFromMeta()
         let feeds = store.feeds.map { feed -> ICloudSyncService.FeedRecordV2 in
             let key = AppStore.canonicalLink(feed.url)
-            let ts = meta.feeds[key]?.updatedAt ?? Date()
+            let ts = meta.feeds[key]?.updatedAt ?? .distantPast
             return ICloudSyncService.FeedRecordV2(from: feed, updatedAt: ts)
         }
         return ICloudSyncService.SnapshotV2(
@@ -231,6 +231,23 @@ final class ICloudSyncCoordinator {
         for i in store.feeds.indices {
             store.feeds[i].unreadCount = store.feeds[i].articles.filter { !$0.isRead }.count
         }
+
+        // R02：合并胜出的时间戳与墓碑写回 SyncMeta（不受 suppressRecording 影响）
+        let existingGroupMeta = SyncMetaStore.load().groups
+        SyncMetaStore.applyCloudMergedState(
+            feeds: merged.feeds.map { rec in
+                (AppStore.canonicalLink(rec.url), rec.updatedAt, rec.deleted)
+            },
+            groups: merged.groups.map { g in
+                let gm = existingGroupMeta[g.id.uuidString]
+                return (g.id.uuidString, g.name, gm?.nameUpdatedAt ?? .distantPast, false)
+            },
+            tombstones: merged.tombstones.map { t in
+                (t.kind, t.key ?? t.id.uuidString, t.deletedAt, t.deviceID)
+            },
+            readFlags: merged.readFlags.map { ($0.link, $0.value, $0.updatedAt) },
+            favoriteFlags: merged.favoriteFlags.map { ($0.link, $0.value, $0.updatedAt) }
+        )
 
         FeedRepository.saveFeeds(store.feeds)
         FeedRepository.saveGroups(store.groups)
