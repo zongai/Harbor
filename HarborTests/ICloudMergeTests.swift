@@ -36,8 +36,9 @@ final class ICloudMergeTests: XCTestCase {
 
     func testDeletionDoesNotResurrect() {
         let url = "https://ex.com/a.xml"
-        let t0 = Date(timeIntervalSince1970: 1000)
-        let t1 = Date(timeIntervalSince1970: 2000)
+        // 必须在墓碑保留期内（30 天），否则 merge 会丢掉 tombstone
+        let t0 = Date().addingTimeInterval(-3600)
+        let t1 = Date().addingTimeInterval(-1800)
         let local = snap(feeds: [feedRec(url: url, title: "A", updatedAt: t0)])
         let remote = snap(
             feeds: [feedRec(url: url, title: "A", updatedAt: t0)],
@@ -49,8 +50,8 @@ final class ICloudMergeTests: XCTestCase {
 
     func testDeleteThenReadd() {
         let url = "https://ex.com/b.xml"
-        let delAt = Date(timeIntervalSince1970: 1000)
-        let addAt = Date(timeIntervalSince1970: 2000)
+        let delAt = Date().addingTimeInterval(-3600)
+        let addAt = Date().addingTimeInterval(-1800)
         let local = snap(
             feeds: [feedRec(url: url, title: "B2", updatedAt: addAt)],
             tombs: [ICloudSyncService.Tombstone(id: UUID(), kind: "feed", deletedAt: delAt, deviceID: "a", key: AppStore.canonicalLink(url))]
@@ -68,8 +69,8 @@ final class ICloudMergeTests: XCTestCase {
 
     func testUnfavoritePropagates() {
         let link = "https://ex.com/post"
-        let t0 = Date(timeIntervalSince1970: 1)
-        let t1 = Date(timeIntervalSince1970: 2)
+        let t0 = Date().addingTimeInterval(-200)
+        let t1 = Date().addingTimeInterval(-100)
         let local = snap(favFlags: [ICloudSyncService.FlagEntry(link: link, value: true, updatedAt: t0)])
         let remote = snap(favFlags: [ICloudSyncService.FlagEntry(link: link, value: false, updatedAt: t1)])
         let m = ICloudSyncService.mergeSnapshots(local: local, remote: remote, deviceID: "x")
@@ -79,8 +80,8 @@ final class ICloudMergeTests: XCTestCase {
 
     func testMergeIdempotentAndCommutative() {
         let url = "https://ex.com/c.xml"
-        let t0 = Date(timeIntervalSince1970: 10)
-        let t1 = Date(timeIntervalSince1970: 20)
+        let t0 = Date().addingTimeInterval(-400)
+        let t1 = Date().addingTimeInterval(-200)
         let a = snap(feeds: [feedRec(url: url, title: "old", updatedAt: t0)])
         let b = snap(feeds: [feedRec(url: url, title: "new", updatedAt: t1)])
         let ab = ICloudSyncService.mergeSnapshots(local: a, remote: b, deviceID: "d")
@@ -104,7 +105,7 @@ final class ICloudMergeTests: XCTestCase {
     /// 无真实操作时间（distantPast）的订阅不能压过更晚的墓碑
     func testUnrecordedFeedLosesToTombstone() {
         let url = "https://ex.com/upgrade.xml"
-        let delAt = Date(timeIntervalSince1970: 5000)
+        let delAt = Date().addingTimeInterval(-600)
         let local = snap(feeds: [feedRec(url: url, title: "Old", updatedAt: .distantPast)])
         let remote = snap(
             feeds: [],
@@ -119,8 +120,8 @@ final class ICloudMergeTests: XCTestCase {
     /// 删后重加：实体 updatedAt 晚于 deletedAt 时保留
     func testDeleteThenReaddKeepsNewerEntity() {
         let url = "https://ex.com/readd.xml"
-        let delAt = Date(timeIntervalSince1970: 1000)
-        let addAt = Date(timeIntervalSince1970: 2000)
+        let delAt = Date().addingTimeInterval(-3600)
+        let addAt = Date().addingTimeInterval(-1800)
         let local = snap(
             feeds: [feedRec(url: url, title: "New", updatedAt: addAt)],
             tombs: [ICloudSyncService.Tombstone(id: UUID(), kind: "feed", deletedAt: delAt, deviceID: "a", key: AppStore.canonicalLink(url))]
