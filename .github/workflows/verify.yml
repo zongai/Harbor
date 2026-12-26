@@ -10,7 +10,7 @@ on:
 jobs:
   test:
     runs-on: macos-15-intel
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -20,26 +20,64 @@ jobs:
 
       - name: Select Xcode
         run: |
-          sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer || \
-          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          for p in \
+            /Applications/Xcode_16.4.app/Contents/Developer \
+            /Applications/Xcode_16.3.app/Contents/Developer \
+            /Applications/Xcode_16.2.app/Contents/Developer \
+            /Applications/Xcode.app/Contents/Developer; do
+            if [ -d "$p" ]; then
+              sudo xcode-select -s "$p"
+              break
+            fi
+          done
           xcodebuild -version
+          xcrun simctl list runtimes || true
+          xcrun simctl list devices available || true
 
-      - name: Resolve simulator
+      - name: Resolve simulator destination
         id: sim
         run: |
-          UDID=$(xcrun simctl list devices available -j | python3 -c '
-          import json,sys,re
-          data=json.load(sys.stdin)["devices"]
-          for rt,devs in sorted(data.items(), reverse=True):
-              m=re.search(r"iOS-(\d+)", rt)
-              if m and int(m.group(1))>=18:
-                  for d in devs:
-                      if d.get("name","").startswith("iPhone") and d.get("isAvailable", True):
-                          print(d["udid"]); sys.exit(0)
-          sys.exit("no iOS 18+ iPhone simulator")
-          ')
-          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
-          echo "Using simulator $UDID"
+          DEST=$(python3 <<'PY'
+          import json, re, subprocess, sys
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"], text=True))
+          candidates = []
+          for rt, devs in data.get("devices", {}).items():
+              m = re.search(r"iOS[ -](\d+)(?:\.(\d+))?", rt)
+              if not m:
+                  continue
+              major = int(m.group(1))
+              minor = int(m.group(2) or 0)
+              if major < 18:
+                  continue
+              for d in devs:
+                  name = d.get("name") or ""
+                  if not name.startswith("iPhone"):
+                      continue
+                  if d.get("isAvailable") is False:
+                      continue
+                  udid = d.get("udid")
+                  if not udid:
+                      continue
+                  rank = major * 100 + minor
+                  prefer = 2 if "iPhone 16" in name else (1 if "iPhone 15" in name else 0)
+                  candidates.append((rank, prefer, name, udid, rt))
+          if not candidates:
+              print("no iOS 18+ iPhone simulator", file=sys.stderr)
+              sys.exit(1)
+          candidates.sort(reverse=True)
+          rank, prefer, name, udid, rt = candidates[0]
+          os_m = re.search(r"iOS[ -]([\d.]+)", rt)
+          os_ver = os_m.group(1) if os_m else None
+          if os_ver:
+              dest = f"platform=iOS Simulator,name={name},OS={os_ver}"
+          else:
+              dest = f"platform=iOS Simulator,id={udid}"
+          print(dest)
+          print(f"Selected {name} ({rt}) {udid}", file=sys.stderr)
+          PY
+          )
+          echo "dest=$DEST" >> "$GITHUB_OUTPUT"
+          echo "Using destination: $DEST"
 
       - name: xcodebuild test
         run: |
@@ -47,17 +85,20 @@ jobs:
           xcodebuild test \
             -project Harbor.xcodeproj \
             -scheme Harbor \
-            -destination "id=${{ steps.sim.outputs.udid }}" \
-            -derivedDataPath "${RUNNER_TEMP}/harbor-verify-build" \
-            CODE_SIGNING_ALLOWED=NO \
-            2>&1 | tee "${RUNNER_TEMP}/xcodebuild-test.log" | xcpretty || \
-          xcodebuild test \
-            -project Harbor.xcodeproj \
-            -scheme Harbor \
-            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -destination "${{ steps.sim.outputs.dest }}" \
             -derivedDataPath "${RUNNER_TEMP}/harbor-verify-build" \
             CODE_SIGNING_ALLOWED=NO \
             2>&1 | tee "${RUNNER_TEMP}/xcodebuild-test.log"
+
+      - name: Summarize test results
+        if: always()
+        run: |
+          if [ -f "${RUNNER_TEMP}/xcodebuild-test.log" ]; then
+            echo "==== suite lines ===="
+            grep -E "Test Suite|Executed [0-9]+ test| failed |error:" "${RUNNER_TEMP}/xcodebuild-test.log" | tail -80 || true
+            echo "==== tail ===="
+            tail -40 "${RUNNER_TEMP}/xcodebuild-test.log"
+          fi
 
       - name: Upload test log
         if: always()
@@ -65,3 +106,4 @@ jobs:
         with:
           name: xcodebuild-test-log
           path: ${{ runner.temp }}/xcodebuild-test.log
+          if-no-files-found: warn
