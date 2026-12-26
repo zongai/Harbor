@@ -10,3 +10,18 @@ final class PersistenceQueue {
         try queue.sync(execute: operation)
     }
 }
+
+/// 持久化错误（写入/读取可见，不再静默吞掉）
+enum PersistenceError: LocalizedError, Sendable {
+    case writeFailed(Error)
+    case readFailed(Error)
+    case invalidData
+
+    var errorDescription: String? {
+        switch self {
+        case .writeFailed(let e): return "持久化写入失败：\(e.localizedDescription)"
+        case .readFailed(let e): return "持久化读取失败：\(e.localizedDescription)"
+        case .invalidData: return "持久化数据无效"
+        }
+    }
+}
