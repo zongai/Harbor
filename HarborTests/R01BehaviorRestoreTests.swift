@@ -31,7 +31,7 @@ final class R01BehaviorRestoreTests: XCTestCase {
     func testScoreInterestFormulaAndMiss() {
         let store = AppStore()
         store.interestWeights = ["hello": 1.0]
-        let coord = store.interestCoordinator
+        let coord = store.interestCoordinator!
         var article = Article(feedID: UUID(), feedTitle: "f", title: "hello world", link: "https://ex.com/1", summary: "", content: "")
         let s = coord.scoreInterest(for: article)
         // 0.5 + 1.0 * 0.5 = 1.0
@@ -63,7 +63,7 @@ final class R01BehaviorRestoreTests: XCTestCase {
     func testArticleBlacklistReasonQuotesAndCap() {
         let store = AppStore()
         store.articleBlacklistTerms = ["alpha", "beta", "gamma", "delta", "epsilon"]
-        let coord = store.contentPolicyCoordinator
+        let coord = store.contentPolicyCoordinator!
         var article = Article(
             feedID: UUID(), feedTitle: "f",
             title: "alpha beta gamma delta epsilon news",
