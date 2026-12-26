@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import Harbor
 
 /// WCAG 对比度计算：(L1 + 0.05) / (L2 + 0.05)，取浅色/深色较大值
