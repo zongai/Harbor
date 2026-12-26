@@ -97,6 +97,8 @@ final class ICloudSyncCoordinator {
         }
 
         let settingsData = try? JSONEncoder().encode(store.makePersistedSettingsForCloud())
+        let settingsAt = ICloudSyncService.localSettingsUpdatedAt
+        let collapsedAt = ICloudSyncService.localCollapsedUpdatedAt
         let ok = ICloudSyncService.pushV2(
             feeds: store.feeds,
             groups: store.groups,
@@ -105,7 +107,9 @@ final class ICloudSyncCoordinator {
             favoriteLinks: store.favoriteArticleLinks,
             collapsedGroupIDs: store.collapsedGroupIDs,
             isUngroupedCollapsed: store.isUngroupedCollapsed,
-            tombstones: nil
+            tombstones: nil,
+            settingsUpdatedAt: settingsAt == .distantPast ? nil : settingsAt,
+            collapsedUpdatedAt: collapsedAt == .distantPast ? nil : collapsedAt
         )
         if !ok && ICloudSyncService.lastPushRejectedForCapacity {
             capacityWarning = "iCloud 同步数据超过容量上限，本次未上传。请减少订阅或已读记录后重试。"
@@ -151,19 +155,26 @@ final class ICloudSyncCoordinator {
             let ts = meta.feeds[key]?.updatedAt ?? .distantPast
             return ICloudSyncService.FeedRecordV2(from: feed, updatedAt: ts)
         }
+        let settingsData = try? JSONEncoder().encode(store.makePersistedSettingsForCloud())
+        let settingsAt = ICloudSyncService.localSettingsUpdatedAt
         return ICloudSyncService.SnapshotV2(
             updatedAt: ICloudSyncService.lastLocalPushAt ?? Date(),
             deviceID: ICloudSyncService.deviceID,
             feeds: feeds,
             groups: store.groups,
-            settingsData: nil,
+            settingsData: settingsData,
             readLinks: Array(store.readArticleLinks),
             favoriteLinks: Array(store.favoriteArticleLinks),
             collapsedGroupIDs: Array(store.collapsedGroupIDs),
             isUngroupedCollapsed: store.isUngroupedCollapsed,
             tombstones: tombs,
             readFlags: flags.read,
-            favoriteFlags: flags.favorite
+            favoriteFlags: flags.favorite,
+            settingsUpdatedAt: settingsAt == .distantPast ? nil : settingsAt,
+            collapsedUpdatedAt: {
+                let c = ICloudSyncService.localCollapsedUpdatedAt
+                return c == .distantPast ? nil : c
+            }()
         )
     }
 
@@ -221,10 +232,16 @@ final class ICloudSyncCoordinator {
         // 已读/收藏：支持 false
         applyFlags(merged.readFlags, favorite: merged.favoriteFlags)
 
-        // 设置 LWW（云端包）
+        // 设置 LWW（云端包）；应用远端时不把本机 settingsUpdatedAt 推到现在
         if let data = merged.settingsData,
            let decoded = try? JSONDecoder().decode(PersistedAppSettings.self, from: data) {
             store.applyPersistedSettings(decoded)
+            if let at = merged.settingsUpdatedAt {
+                ICloudSyncService.localSettingsUpdatedAt = at
+            }
+        }
+        if let at = merged.collapsedUpdatedAt {
+            ICloudSyncService.localCollapsedUpdatedAt = at
         }
 
         store.articleStateCoordinator.rebuildArticleIndex()

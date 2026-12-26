@@ -91,11 +91,13 @@ final class FeedOrganizationCoordinator {
         } else {
             store.collapsedGroupIDs.insert(id)
         }
+        ICloudSyncService.noteLocalCollapsedChanged()
         store.saveToStorage()
     }
 
     func toggleUngroupedCollapsed() {
         store.isUngroupedCollapsed.toggle()
+        ICloudSyncService.noteLocalCollapsedChanged()
         store.saveToStorage()
     }
 

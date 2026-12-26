@@ -11,7 +11,11 @@ final class AppPersistenceCoordinator {
     }
 
     func persistSettings() {
-        SettingsRepository.save(makePersistedSettings())
+        let settings = makePersistedSettings()
+        SettingsRepository.save(settings)
+        if let data = try? JSONEncoder().encode(store.makePersistedSettingsForCloud()) {
+            ICloudSyncService.noteLocalSettingsChanged(encoded: data)
+        }
         store.scheduleICloudPush(kind: .settings)
     }
 

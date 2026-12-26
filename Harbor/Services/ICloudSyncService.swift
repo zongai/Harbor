@@ -178,11 +178,15 @@ enum ICloudSyncService {
         var favoriteFlags: [FlagEntry] = []
         /// 推送被拒绝（超容量）时由协调器读取展示
         var capacityExceeded: Bool = false
+        /// 设置包最后因用户操作变更的时间；nil/缺省按 distantPast
+        var settingsUpdatedAt: Date? = nil
+        /// 折叠状态最后用户变更时间
+        var collapsedUpdatedAt: Date? = nil
 
         enum CodingKeys: String, CodingKey {
             case version, structureVersion, updatedAt, deviceID, feeds, groups, settingsData
             case readLinks, favoriteLinks, collapsedGroupIDs, isUngroupedCollapsed
-            case tombstones, readFlags, favoriteFlags, capacityExceeded
+            case tombstones, readFlags, favoriteFlags, capacityExceeded, settingsUpdatedAt, collapsedUpdatedAt
         }
 
         init(
@@ -200,7 +204,9 @@ enum ICloudSyncService {
             tombstones: [Tombstone] = [],
             readFlags: [FlagEntry] = [],
             favoriteFlags: [FlagEntry] = [],
-            capacityExceeded: Bool = false
+            capacityExceeded: Bool = false,
+            settingsUpdatedAt: Date? = nil,
+            collapsedUpdatedAt: Date? = nil
         ) {
             self.version = version
             self.structureVersion = structureVersion
@@ -217,6 +223,8 @@ enum ICloudSyncService {
             self.readFlags = readFlags
             self.favoriteFlags = favoriteFlags
             self.capacityExceeded = capacityExceeded
+            self.settingsUpdatedAt = settingsUpdatedAt
+            self.collapsedUpdatedAt = collapsedUpdatedAt
         }
 
         init(from decoder: Decoder) throws {
@@ -236,6 +244,8 @@ enum ICloudSyncService {
             readFlags = try c.decodeIfPresent([FlagEntry].self, forKey: .readFlags) ?? []
             favoriteFlags = try c.decodeIfPresent([FlagEntry].self, forKey: .favoriteFlags) ?? []
             capacityExceeded = try c.decodeIfPresent(Bool.self, forKey: .capacityExceeded) ?? false
+            settingsUpdatedAt = try c.decodeIfPresent(Date.self, forKey: .settingsUpdatedAt)
+            collapsedUpdatedAt = try c.decodeIfPresent(Date.self, forKey: .collapsedUpdatedAt)
         }
     }
 
@@ -250,6 +260,47 @@ enum ICloudSyncService {
             return x
         }
         return s
+    }
+
+    
+    // MARK: - 本机设置/折叠时间戳（仅用户操作推进；应用远端不更新）
+
+    private static let settingsUpdatedAtKey = "harbor.sync.settingsUpdatedAt"
+    private static let collapsedUpdatedAtKey = "harbor.sync.collapsedUpdatedAt"
+    private static let lastPushedSettingsHashKey = "harbor.sync.lastSettingsContentHash"
+
+    static var localSettingsUpdatedAt: Date {
+        get {
+            let ti = AppStorageEnvironment.defaults.double(forKey: settingsUpdatedAtKey)
+            return ti > 0 ? Date(timeIntervalSince1970: ti) : .distantPast
+        }
+        set {
+            AppStorageEnvironment.defaults.set(newValue.timeIntervalSince1970, forKey: settingsUpdatedAtKey)
+        }
+    }
+
+    static var localCollapsedUpdatedAt: Date {
+        get {
+            let ti = AppStorageEnvironment.defaults.double(forKey: collapsedUpdatedAtKey)
+            return ti > 0 ? Date(timeIntervalSince1970: ti) : .distantPast
+        }
+        set {
+            AppStorageEnvironment.defaults.set(newValue.timeIntervalSince1970, forKey: collapsedUpdatedAtKey)
+        }
+    }
+
+    /// 用户改设置且内容相对上次哈希有变时更新时间戳
+    static func noteLocalSettingsChanged(encoded: Data) {
+        let hash = String(encoded.count) + ":" + String(encoded.prefix(64).base64EncodedString())
+        let prev = AppStorageEnvironment.defaults.string(forKey: lastPushedSettingsHashKey)
+        if prev != hash {
+            AppStorageEnvironment.defaults.set(hash, forKey: lastPushedSettingsHashKey)
+            localSettingsUpdatedAt = Date()
+        }
+    }
+
+    static func noteLocalCollapsedChanged() {
+        localCollapsedUpdatedAt = Date()
     }
 
     // MARK: - Push / Pull (v2 preferred, v1 fallback)
@@ -298,7 +349,9 @@ enum ICloudSyncService {
         favoriteLinks: Set<String>,
         collapsedGroupIDs: Set<UUID>,
         isUngroupedCollapsed: Bool,
-        tombstones: [Tombstone]? = nil
+        tombstones: [Tombstone]? = nil,
+        settingsUpdatedAt: Date? = nil,
+        collapsedUpdatedAt: Date? = nil
     ) -> Bool {
         guard isEnabled else { return false }
         let now = Date()
@@ -335,7 +388,9 @@ enum ICloudSyncService {
             isUngroupedCollapsed: isUngroupedCollapsed,
             tombstones: tombs,
             readFlags: readFlags,
-            favoriteFlags: favFlags
+            favoriteFlags: favFlags,
+            settingsUpdatedAt: settingsUpdatedAt,
+            collapsedUpdatedAt: collapsedUpdatedAt
         )
         guard let data = try? JSONEncoder().encode(snap) else { return false }
         snap = trimSnapshot(snap, dataSize: data.count)
@@ -570,9 +625,46 @@ enum ICloudSyncService {
         let mergedReadFlags = mergeFlags(local: local.readFlags, remote: remote.readFlags, legacyTrue: local.readLinks + remote.readLinks)
         let mergedFavFlags = mergeFlags(local: local.favoriteFlags, remote: remote.favoriteFlags, legacyTrue: local.favoriteLinks + remote.favoriteLinks)
 
-        let mergedSettings = remote.settingsData ?? local.settingsData
-        let mergedCollapsed = remote.collapsedGroupIDs.isEmpty ? local.collapsedGroupIDs : remote.collapsedGroupIDs
-        let mergedUngrouped = remote.updatedAt >= local.updatedAt ? remote.isUngroupedCollapsed : local.isUngroupedCollapsed
+        // R03：设置按 settingsUpdatedAt LWW；无时间戳按 distantPast
+        // 全新安装（本机无订阅且无本地设置时间）接收云端设置
+        let localSettingsAt = local.settingsUpdatedAt ?? .distantPast
+        let remoteSettingsAt = remote.settingsUpdatedAt ?? .distantPast
+        let localIsFreshInstall = local.feeds.filter { !$0.deleted }.isEmpty && localSettingsAt == .distantPast
+        let mergedSettings: Data?
+        let mergedSettingsAt: Date?
+        if localIsFreshInstall, remote.settingsData != nil {
+            mergedSettings = remote.settingsData
+            mergedSettingsAt = remote.settingsUpdatedAt
+        } else if remoteSettingsAt > localSettingsAt {
+            mergedSettings = remote.settingsData ?? local.settingsData
+            mergedSettingsAt = remote.settingsUpdatedAt ?? local.settingsUpdatedAt
+        } else if localSettingsAt > remoteSettingsAt {
+            mergedSettings = local.settingsData ?? remote.settingsData
+            mergedSettingsAt = local.settingsUpdatedAt ?? remote.settingsUpdatedAt
+        } else {
+            // 相等：偏本机
+            mergedSettings = local.settingsData ?? remote.settingsData
+            mergedSettingsAt = local.settingsUpdatedAt ?? remote.settingsUpdatedAt
+        }
+
+        let localCollapsedAt = local.collapsedUpdatedAt ?? .distantPast
+        let remoteCollapsedAt = remote.collapsedUpdatedAt ?? .distantPast
+        let mergedCollapsed: [UUID]
+        let mergedUngrouped: Bool
+        let mergedCollapsedAt: Date?
+        if remoteCollapsedAt > localCollapsedAt {
+            mergedCollapsed = remote.collapsedGroupIDs
+            mergedUngrouped = remote.isUngroupedCollapsed
+            mergedCollapsedAt = remote.collapsedUpdatedAt
+        } else if localCollapsedAt > remoteCollapsedAt {
+            mergedCollapsed = local.collapsedGroupIDs
+            mergedUngrouped = local.isUngroupedCollapsed
+            mergedCollapsedAt = local.collapsedUpdatedAt
+        } else {
+            mergedCollapsed = local.collapsedGroupIDs.isEmpty ? remote.collapsedGroupIDs : local.collapsedGroupIDs
+            mergedUngrouped = local.isUngroupedCollapsed
+            mergedCollapsedAt = local.collapsedUpdatedAt ?? remote.collapsedUpdatedAt
+        }
 
         let result = SnapshotV2(
             structureVersion: max(local.structureVersion, remote.structureVersion, 3),
@@ -587,7 +679,9 @@ enum ICloudSyncService {
             isUngroupedCollapsed: mergedUngrouped,
             tombstones: Array(tombByKey.values),
             readFlags: mergedReadFlags,
-            favoriteFlags: mergedFavFlags
+            favoriteFlags: mergedFavFlags,
+            settingsUpdatedAt: mergedSettingsAt,
+            collapsedUpdatedAt: mergedCollapsedAt
         )
         let encoded = (try? JSONEncoder().encode(result)) ?? Data()
         return trimSnapshot(result, dataSize: encoded.count)

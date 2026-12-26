@@ -133,4 +133,66 @@ final class ICloudMergeTests: XCTestCase {
         XCTAssertFalse(hit!.deleted)
         XCTAssertEqual(hit!.title, "New")
     }
+
+
+    func testSettingsLWWKeepsNewerLocal() {
+        let tOld = Date().addingTimeInterval(-3600)
+        let tNew = Date().addingTimeInterval(-60)
+        let localData = Data("local-settings".utf8)
+        let remoteData = Data("remote-settings".utf8)
+        let local = ICloudSyncService.SnapshotV2(
+            updatedAt: tNew, deviceID: "a", feeds: [], groups: [],
+            settingsData: localData, readLinks: [], favoriteLinks: [],
+            collapsedGroupIDs: [], isUngroupedCollapsed: false,
+            settingsUpdatedAt: tNew
+        )
+        let remote = ICloudSyncService.SnapshotV2(
+            updatedAt: tNew, deviceID: "b", feeds: [], groups: [],
+            settingsData: remoteData, readLinks: [], favoriteLinks: [],
+            collapsedGroupIDs: [], isUngroupedCollapsed: false,
+            settingsUpdatedAt: tOld
+        )
+        let m = ICloudSyncService.mergeSnapshots(local: local, remote: remote, deviceID: "x")
+        XCTAssertEqual(m.settingsData, localData, "本机较新设置不应被远端覆盖")
+    }
+
+    func testSettingsFreshInstallTakesRemote() {
+        let tRemote = Date().addingTimeInterval(-60)
+        let remoteData = Data("cloud-settings".utf8)
+        let local = ICloudSyncService.SnapshotV2(
+            updatedAt: .distantPast, deviceID: "a", feeds: [], groups: [],
+            settingsData: nil, readLinks: [], favoriteLinks: [],
+            collapsedGroupIDs: [], isUngroupedCollapsed: false,
+            settingsUpdatedAt: nil
+        )
+        let remote = ICloudSyncService.SnapshotV2(
+            updatedAt: tRemote, deviceID: "b", feeds: [], groups: [],
+            settingsData: remoteData, readLinks: [], favoriteLinks: [],
+            collapsedGroupIDs: [], isUngroupedCollapsed: false,
+            settingsUpdatedAt: tRemote
+        )
+        let m = ICloudSyncService.mergeSnapshots(local: local, remote: remote, deviceID: "x")
+        XCTAssertEqual(m.settingsData, remoteData)
+    }
+
+    func testCollapsedLWW() {
+        let tOld = Date().addingTimeInterval(-3600)
+        let tNew = Date().addingTimeInterval(-60)
+        let gid = UUID()
+        let local = ICloudSyncService.SnapshotV2(
+            updatedAt: tNew, deviceID: "a", feeds: [], groups: [],
+            settingsData: nil, readLinks: [], favoriteLinks: [],
+            collapsedGroupIDs: [gid], isUngroupedCollapsed: true,
+            collapsedUpdatedAt: tNew
+        )
+        let remote = ICloudSyncService.SnapshotV2(
+            updatedAt: tNew, deviceID: "b", feeds: [], groups: [],
+            settingsData: nil, readLinks: [], favoriteLinks: [],
+            collapsedGroupIDs: [], isUngroupedCollapsed: false,
+            collapsedUpdatedAt: tOld
+        )
+        let m = ICloudSyncService.mergeSnapshots(local: local, remote: remote, deviceID: "x")
+        XCTAssertEqual(m.collapsedGroupIDs, [gid])
+        XCTAssertTrue(m.isUngroupedCollapsed)
+    }
 }
