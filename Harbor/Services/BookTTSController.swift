@@ -547,6 +547,9 @@ final class BookTTSController {
 
     /// 全书语音预缓存（按章节顺序，可取消）
     /// - Parameter fromChapterIndex: 从第几章开始（`BookChapter.index`，含该章）；nil = 从第一章
+    static let maxPrecacheChapters = 40
+    static let maxPrecacheAudioBytes: Int64 = 150 * 1024 * 1024
+
     func precacheBook(
         book: Book,
         voice: String?,
@@ -557,6 +560,9 @@ final class BookTTSController {
         var chapters = book.chapters.sorted { $0.index < $1.index }
         let startIdx = fromChapterIndex ?? BookJobProgress.resolveTTSStart(book: book)
         chapters = chapters.filter { $0.index >= startIdx }
+        if chapters.count > Self.maxPrecacheChapters {
+            chapters = Array(chapters.prefix(Self.maxPrecacheChapters))
+        }
         guard !chapters.isEmpty else {
             BookJobProgress.clearTTS(bookID: book.id)
             statusText = "全书语音已全部缓存"

@@ -350,6 +350,17 @@ struct ReaderPosition: Codable, Hashable, Sendable {
     func isValid(for paragraphCount: Int) -> Bool {
         paragraphCount > 0 && paragraphIndex >= 0 && paragraphIndex < paragraphCount
     }
+
+    /// 旧版用 progress*100 冒充段落索引（offset 常等于 progress）；恢复时应忽略
+    var isLegacyProgressEstimate: Bool {
+        if paragraphIndex == 0, offsetInParagraph == 0 { return false }
+        // 典型旧值：paragraphIndex ≈ progress*100，offsetInParagraph == progress
+        if offsetInParagraph > 0, offsetInParagraph <= 1.0,
+           abs(Double(paragraphIndex) - offsetInParagraph * 100) < 1.5 {
+            return true
+        }
+        return false
+    }
 }
 
 /// 订阅源列表排序

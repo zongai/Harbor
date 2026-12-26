@@ -132,4 +132,42 @@ final class NetworkURLPolicyTests: XCTestCase {
     func testValidateOPDSAllowsLocalIP() {
         XCTAssertNotNil(NetworkURLPolicy.validateOPDS("http://192.168.1.50/feed"))
     }
+    // MARK: - R07 IPv6
+
+    func testIPv6ExpandedLoopbackIsPrivate() {
+        XCTAssertTrue(NetworkURLPolicy.isPrivateHost("0:0:0:0:0:0:0:1"))
+        XCTAssertTrue(NetworkURLPolicy.isPrivateHost("::1"))
+        XCTAssertTrue(NetworkURLPolicy.isPrivateHost("[::1]"))
+    }
+
+    func testIPv6ULAAndLinkLocal() {
+        XCTAssertTrue(NetworkURLPolicy.isPrivateHost("fc00::1"))
+        XCTAssertTrue(NetworkURLPolicy.isPrivateHost("fd12:3456:789a::1"))
+        XCTAssertTrue(NetworkURLPolicy.isPrivateHost("fe80::1"))
+    }
+
+    func testIPv6MappedPrivateIPv4() {
+        XCTAssertTrue(NetworkURLPolicy.isPrivateHost("::ffff:192.168.1.1"))
+        XCTAssertTrue(NetworkURLPolicy.isPrivateHost("::ffff:127.0.0.1"))
+    }
+
+    func testPublicDomainsNotBlocked() {
+        XCTAssertTrue(NetworkURLPolicy.isAllowed(URL(string: "https://fdroid.org")!))
+        XCTAssertTrue(NetworkURLPolicy.isAllowed(URL(string: "https://fc2.com")!))
+        XCTAssertTrue(NetworkURLPolicy.isAllowed(URL(string: "https://fda.gov")!))
+    }
+
+    func testLocalhostTrailingDot() {
+        XCTAssertTrue(NetworkURLPolicy.isPrivateHost("localhost."))
+        XCTAssertFalse(NetworkURLPolicy.isAllowed(URL(string: "http://localhost./")!))
+    }
+
+    func testReaderPositionLegacyEstimate() {
+        let legacy = ReaderPosition(paragraphIndex: 45, offsetInParagraph: 0.45)
+        XCTAssertTrue(legacy.isLegacyProgressEstimate)
+        let real = ReaderPosition(paragraphIndex: 3, offsetInParagraph: 0.2)
+        XCTAssertFalse(real.isLegacyProgressEstimate)
+        XCTAssertFalse(ReaderPosition.zero.isLegacyProgressEstimate)
+    }
+
 }

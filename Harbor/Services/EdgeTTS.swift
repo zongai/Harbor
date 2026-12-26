@@ -198,6 +198,7 @@ enum EdgeTTS {
         let deadline = Date().addingTimeInterval(90)
 
         while !finished && Date() < deadline {
+            try Task.checkCancellation()
             let message: URLSessionWebSocketTask.Message
             do {
                 message = try await task.receive()

@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 /// 拦截明显危险/内网目标，降低恶意 feed / 正文链接的 SSRF 面
 enum NetworkURLPolicy {
@@ -6,7 +7,9 @@ enum NetworkURLPolicy {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
             return false
         }
-        guard let host = url.host?.lowercased(), !host.isEmpty else { return false }
+        var host = url.host?.lowercased() ?? ""
+        while host.hasSuffix(".") { host = String(host.dropLast()) }
+        guard !host.isEmpty else { return false }
         if host == "localhost" || host.hasSuffix(".localhost") { return false }
         if host.hasSuffix(".local") { return false }
         if host == "0.0.0.0" { return false }
@@ -103,7 +106,8 @@ enum NetworkURLPolicy {
 
     /// 供 RedirectValidatingDelegate 使用：判断主机是否为私网/危险地址（仅 IP 字面量）
     static func isPrivateHost(_ host: String) -> Bool {
-        let h = host.lowercased()
+        var h = host.lowercased()
+        while h.hasSuffix(".") { h = String(h.dropLast()) }
         if h == "localhost" || h.hasSuffix(".localhost") { return true }
         if h.hasSuffix(".local") { return true }
         if h == "0.0.0.0" { return true }
@@ -201,40 +205,64 @@ enum NetworkURLPolicy {
         return result
     }
 
-    /// 是否为 IPv6 字面量：含 ":"，且只包含十六进制数字、冒号、点（IPv4 映射尾部）、方括号
+    /// 是否为 IPv6 字面量（经 inet_pton 验证；去掉 zone id 与方括号）
     private static func isIPv6Literal(_ host: String) -> Bool {
-        let h = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        guard h.contains(":") else { return false }
-        let hexDigits = CharacterSet(charactersIn: "0123456789abcdef:.ABCDEF")
-        guard h.rangeOfCharacter(from: hexDigits.inverted) == nil else { return false }
-        return true
+        return parseIPv6Bytes(host) != nil
     }
 
-    /// IPv6 字面量是否为私有/危险地址。仅在 isIPv6Literal 返回 true 时调用，因此不会误判域名。
+    /// 去掉 zone id（%en0）与方括号，末尾的点不适用于 IPv6
+    private static func normalizeIPv6Host(_ host: String) -> String {
+        var h = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        h = h.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        if let pct = h.firstIndex(of: "%") {
+            h = String(h[..<pct])
+        }
+        return h.lowercased()
+    }
+
+    /// inet_pton 解析为 16 字节；失败返回 nil
+    private static func parseIPv6Bytes(_ host: String) -> [UInt8]? {
+        let h = normalizeIPv6Host(host)
+        guard h.contains(":") else { return nil }
+        var addr = in6_addr()
+        let result = h.withCString { inet_pton(AF_INET6, $0, &addr) }
+        guard result == 1 else { return nil }
+        return withUnsafeBytes(of: addr) { Array($0.prefix(16)) }
+    }
+
+    /// IPv6 分类：回环、未指定、链路本地、ULA、多播、IPv4-mapped/compatible、NAT64 内嵌
     private static func isPrivateIPv6Literal(_ host: String) -> Bool {
-        let h = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        // 回环 ::1
-        if h == "::1" { return true }
+        guard let bytes = parseIPv6Bytes(host), bytes.count == 16 else {
+            // 无法解析的冒号串按危险处理（isIPv6Literal 已要求能解析）
+            return true
+        }
         // 未指定 ::
-        if h == "::" { return true }
-        // 链路本地 fe80::/10（前 10 位：1111111010）
-        if h.hasPrefix("fe80") || h.hasPrefix("fe9") || h.hasPrefix("fea") || h.hasPrefix("feb") {
-            return true
+        if bytes.allSatisfy({ $0 == 0 }) { return true }
+        // 回环 ::1
+        if bytes.dropLast().allSatisfy({ $0 == 0 }) && bytes[15] == 1 { return true }
+        // 多播 ff00::/8
+        if bytes[0] == 0xff { return true }
+        // 链路本地 fe80::/10 → 前 10 位 1111111010
+        if bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80 { return true }
+        // ULA fc00::/7
+        if (bytes[0] & 0xfe) == 0xfc { return true }
+        // IPv4-mapped ::ffff:0:0/96
+        if bytes[0..<10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xff && bytes[11] == 0xff {
+            return isPrivateIPv4([bytes[12], bytes[13], bytes[14], bytes[15]])
         }
-        // 唯一本地地址 ULA fc00::/7（前 7 位：1111110，覆盖 fc00:: 到 fdff:...）
-        if h.hasPrefix("fc") || h.hasPrefix("fd") {
-            return true
-        }
-        // 组播 ff00::/8
-        if h.hasPrefix("ff") { return true }
-        // IPv4 映射 ::ffff:a.b.c/96 → 检查内嵌的 IPv4
-        if h.hasPrefix("::ffff:") {
-            let ipv4Part = String(h.dropFirst(7))
-            if let ipv4 = parseIPv4(ipv4Part) {
-                return isPrivateIPv4(ipv4)
+        // IPv4-compatible ::a.b.c.d（已弃用，仍按内嵌 IPv4 判断）
+        if bytes[0..<12].allSatisfy({ $0 == 0 }) {
+            let v4 = [bytes[12], bytes[13], bytes[14], bytes[15]]
+            if !(v4[0] == 0 && v4[1] == 0 && v4[2] == 0 && (v4[3] == 0 || v4[3] == 1)) {
+                return isPrivateIPv4(v4)
             }
-            return true
+        }
+        // NAT64 well-known prefix 64:ff9b::/96
+        if bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xff && bytes[3] == 0x9b
+            && bytes[4..<12].allSatisfy({ $0 == 0 }) {
+            return isPrivateIPv4([bytes[12], bytes[13], bytes[14], bytes[15]])
         }
         return false
     }
+
 }

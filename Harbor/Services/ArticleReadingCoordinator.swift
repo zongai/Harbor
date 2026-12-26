@@ -17,13 +17,9 @@ final class ArticleReadingCoordinator {
                 let finalP = p >= 0.98 ? 1.0 : p
                 if abs(old - finalP) < 0.02, position == nil, finalP < 1.0 { return }
                 store.feeds[i].articles[j].readingProgress = finalP
-                if let position {
+                // R08：仅在提供真实段落锚点时更新 readerPosition；禁止用 progress*100 冒充
+                if let position, !position.isLegacyProgressEstimate {
                     store.feeds[i].articles[j].readerPosition = position
-                } else {
-                    store.feeds[i].articles[j].readerPosition = ReaderPosition(
-                        paragraphIndex: max(0, Int(finalP * 100)),
-                        offsetInParagraph: finalP
-                    )
                 }
                 if persist { store.saveToStorage() }
                 return
