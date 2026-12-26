@@ -2,6 +2,7 @@ import XCTest
 @testable import Harbor
 
 /// F01：守卫测试 — 业务写入不得污染真实 Application Support 与 UserDefaults.standard
+@MainActor
 final class StorageIsolationTests: XCTestCase {
 
     private var productionSupportHarbor: URL {

@@ -1,6 +1,7 @@
 ﻿import XCTest
 @testable import Harbor
 
+@MainActor
 final class ArticleStateCoordinatorTests: XCTestCase {
 
     private func makeStore() -> AppStore {

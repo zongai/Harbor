@@ -1,6 +1,7 @@
 import XCTest
 @testable import Harbor
 
+@MainActor
 final class OfflineCacheLoadTests: XCTestCase {
 
     private let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("HarborTests_OfflineCache_\(UUID().uuidString)", isDirectory: true)

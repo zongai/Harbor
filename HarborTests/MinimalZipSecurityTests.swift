@@ -1,6 +1,7 @@
 import XCTest
 @testable import Harbor
 
+@MainActor
 final class MinimalZipSecurityTests: XCTestCase {
 
     // MARK: - ZIP 构造工具（本测试用，不依赖第三方库）

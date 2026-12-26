@@ -1,6 +1,7 @@
 import XCTest
 @testable import Harbor
 
+@MainActor
 final class FeedParserTests: XCTestCase {
 
     // MARK: - RSS

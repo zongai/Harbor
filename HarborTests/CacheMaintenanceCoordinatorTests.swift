@@ -1,6 +1,7 @@
 import XCTest
 @testable import Harbor
 
+@MainActor
 final class CacheMaintenanceCoordinatorTests: XCTestCase {
 
     /// 构造一个最小的 AppStore 供协调器使用；不触发 loadFromStorage 的副作用。

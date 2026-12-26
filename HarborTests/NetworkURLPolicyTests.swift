@@ -1,6 +1,7 @@
 import XCTest
 @testable import Harbor
 
+@MainActor
 final class NetworkURLPolicyTests: XCTestCase {
 
     // MARK: - 公网域名不应被误拒（原 hasPrefix("fc")/("fd") 的误判）

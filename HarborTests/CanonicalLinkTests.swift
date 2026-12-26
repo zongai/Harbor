@@ -1,6 +1,7 @@
 import XCTest
 @testable import Harbor
 
+@MainActor
 final class CanonicalLinkTests: XCTestCase {
 
     /// 大小写归一化：Host 与 Scheme 应统一为小写

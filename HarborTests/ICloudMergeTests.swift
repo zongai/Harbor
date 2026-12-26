@@ -2,6 +2,7 @@ import XCTest
 @testable import Harbor
 
 /// F08：合并纯函数 — 墓碑、重加、标志 false、幂等
+@MainActor
 final class ICloudMergeTests: XCTestCase {
 
     private func feedRec(url: String, title: String, updatedAt: Date, deleted: Bool = false) -> ICloudSyncService.FeedRecordV2 {

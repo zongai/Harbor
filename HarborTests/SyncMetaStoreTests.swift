@@ -2,6 +2,7 @@ import XCTest
 @testable import Harbor
 
 /// F07：同步元数据记录与持久化（不依赖真实应用数据目录）
+@MainActor
 final class SyncMetaStoreTests: XCTestCase {
 
     override func setUp() {

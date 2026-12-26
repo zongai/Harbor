@@ -22,6 +22,7 @@ private func contrastRatio(_ fore: Color, _ back: Color) -> Double {
     return (lighter + 0.05) / (darker + 0.05)
 }
 
+@MainActor
 final class ThemeContrastTests: XCTestCase {
 
     /// 所有主题：正文文本与背景对比度 ≥ 4.5:1（WCAG AA 正文要求）

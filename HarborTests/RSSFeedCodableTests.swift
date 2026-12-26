@@ -1,6 +1,7 @@
 import XCTest
 @testable import Harbor
 
+@MainActor
 final class RSSFeedCodableTests: XCTestCase {
 
     /// 固定的当前格式 JSON 样本，作为以后改模型的兼容性护栏。
