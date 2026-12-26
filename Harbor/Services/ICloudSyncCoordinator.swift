@@ -266,8 +266,13 @@ final class ICloudSyncCoordinator {
             favoriteFlags: merged.favoriteFlags.map { ($0.link, $0.value, $0.updatedAt) }
         )
 
-        FeedRepository.saveFeeds(store.feeds)
-        FeedRepository.saveGroups(store.groups)
+        // R05：加载失败时禁止用合并结果覆盖本地 feeds 文件
+        if !feedsLoadFailed {
+            FeedRepository.saveFeeds(store.feeds)
+        }
+        if !store.groupsLoadFailed {
+            FeedRepository.saveGroups(store.groups)
+        }
         store.articleStateCoordinator.persistReadLinks()
         store.articleStateCoordinator.persistFavoriteLinks()
         SettingsRepository.save(store.makePersistedSettings())

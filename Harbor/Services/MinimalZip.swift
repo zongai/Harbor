@@ -460,7 +460,16 @@ enum MinimalZip {
             }
             stream.next_in = UnsafeMutablePointer(mutating: srcBase)
             stream.avail_in = uInt(src.count)
+            // R05：无进展或超迭代上限时退出，防止损坏流死循环
+            var iterations = 0
+            let maxIterations = max(64, src.count / 256 + expected / (64 * 1024) + 64)
+            var lastTotalOut: uLong = 0
+            var stallCount = 0
             repeat {
+                iterations += 1
+                if iterations > maxIterations {
+                    throw BookImportError.unzipFailed("inflate 迭代超限（疑似死循环）")
+                }
                 let produced: Int = outBuffer.withUnsafeMutableBufferPointer { buf in
                     stream.next_out = buf.baseAddress
                     stream.avail_out = uInt(buf.count)
@@ -469,7 +478,14 @@ enum MinimalZip {
                 }
                 if produced > 0 {
                     output.append(outBuffer, count: produced)
+                    stallCount = 0
+                } else if stream.total_out == lastTotalOut {
+                    stallCount += 1
+                    if stallCount > 4 {
+                        throw BookImportError.unzipFailed("inflate 无进展")
+                    }
                 }
+                lastTotalOut = stream.total_out
                 if output.count > maxEntryUncompressedSize {
                     throw BookImportError.unzipFailed("inflate 单条目超限（> \(maxEntryUncompressedSize / 1024 / 1024) MiB）")
                 }
@@ -479,6 +495,10 @@ enum MinimalZip {
                 if status == Z_STREAM_END { break }
                 if status != Z_OK && status != Z_BUF_ERROR {
                     throw BookImportError.unzipFailed("inflate 失败 (\(status))")
+                }
+                // avail_in 已耗尽且无输出时结束，避免 Z_BUF_ERROR 空转
+                if stream.avail_in == 0 && produced == 0 && status != Z_STREAM_END {
+                    throw BookImportError.unzipFailed("inflate 未正常结束")
                 }
             } while status != Z_STREAM_END
         }

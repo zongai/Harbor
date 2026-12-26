@@ -664,17 +664,14 @@ enum ICloudSyncService {
         let mergedGroups = groupMap.values.sorted { $0.sortOrder < $1.sortOrder || ($0.sortOrder == $1.sortOrder && $0.name < $1.name) }
 
         // 已读 / 收藏：Flag LWW，相等偏 true（D3）
+        // 合并阶段用规范化全链接（或已是 compact 的原样键）做字典；SHA 压缩仅在 push 编码时做
         func flagKey(_ link: String) -> String {
             let c = AppStore.canonicalLink(link)
-            guard !c.isEmpty else { return "" }
-            // 已是 16 位 hex 压缩键则原样使用
-            if c.count == 16, c.unicodeScalars.allSatisfy({ CharacterSet(charactersIn: "0123456789abcdef").contains($0) }) {
-                return c
-            }
-            return compactLinkKey(c)
+            return c
         }
         func mergeFlags(local: [FlagEntry], remote: [FlagEntry], legacyTrue: [String]) -> [FlagEntry] {
             var map: [String: FlagEntry] = [:]
+            map.reserveCapacity(local.count + remote.count + legacyTrue.count)
             for link in legacyTrue {
                 let key = flagKey(link)
                 guard !key.isEmpty else { continue }

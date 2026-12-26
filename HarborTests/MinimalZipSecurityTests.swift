@@ -721,6 +721,35 @@ private extension UInt32 {
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path), "失败后目标目录应被删除")
     }
 
+    /// R05：损坏的 deflate 流不得死循环
+    func testInflateCorruptDoesNotHang() {
+        // 构造 method=8 但 payload 为随机字节的 ZIP
+        let name = "x.txt"
+        let nameData = name.data(using: .utf8)!
+        var out = Data()
+        out.append(contentsOf: [0x50, 0x4B, 0x03, 0x04])
+        out.append(contentsOf: [20, 0])
+        out.append(contentsOf: [0, 0])
+        out.append(contentsOf: UInt16(8).littleEndianBytes) // deflate
+        out.append(contentsOf: [0, 0, 0, 0, 0, 0, 0, 0])
+        let garbage = Data((0..<200).map { UInt8($0 & 0xff) })
+        out.append(contentsOf: UInt32(garbage.count).littleEndianBytes)
+        out.append(contentsOf: UInt32(10_000).littleEndianBytes) // claimed uncomp
+        out.append(contentsOf: UInt16(nameData.count).littleEndianBytes)
+        out.append(contentsOf: UInt16(0).littleEndianBytes)
+        out.append(nameData)
+        out.append(garbage)
+        // EOCD
+        out.append(contentsOf: [0x50, 0x4B, 0x05, 0x06])
+        out.append(contentsOf: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("zip-stall-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let start = Date()
+        XCTAssertThrowsError(try MinimalZip.extract(from: out, to: dir))
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertLessThan(elapsed, 2.0, "损坏 deflate 应快速失败，实际 \(elapsed)")
+    }
+
 }
 
 private extension FixedWidthInteger {
