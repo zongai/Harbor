@@ -1,7 +1,7 @@
 {
   "apps": [
     {
-      "file": "Harbor-1.3-134-build226-main.ipa",
+      "file": "Harbor-2026.12.26.135-build264.ipa",
       "bundleIdentifier": "com.example.Harbor",
       "name": "Harbor",
       "developerName": "zongai",
@@ -10,11 +10,11 @@
       "iconURL": "https://raw.githubusercontent.com/zongai/zoo/refs/heads/main/Harbor.png",
       "banner": "https://raw.githubusercontent.com/zongai/zoo/refs/heads/main/banner.png",
       "tintColor": "3478F6",
-      "version": "1.3.134",
-      "versionDate": "2026-12-23",
-      "versionDescription": "v1.3-134 (build 226)：多全文 URL 前缀与失败切换；解锁 API（freedium）；正文原子分块启发式。",
+      "version": "2026.12.26.135",
+      "versionDate": "2026-12-26",
+      "versionDescription": "v2026.12.26.135 (build 264)：iCloud 墓碑/设置 LWW、已读性能与容量、网络防护与 IPv6、ZIP inflate 加固。",
       "minOSVersion": "17.0",
-      "size": 5504115
+      "size": 6625566
     }
   ]
 }
