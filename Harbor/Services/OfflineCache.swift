@@ -380,7 +380,7 @@ enum OfflineCache {
         )
         request.cachePolicy = .returnCacheDataElseLoad
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await LimitedURLSession.data(for: request, limit: ResponseSizeLimit.imagePrefetch)
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                 return
             }

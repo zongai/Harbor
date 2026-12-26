@@ -1091,7 +1091,7 @@ struct FeedIcon: View {
                     forHTTPHeaderField: "User-Agent"
                 )
                 request.setValue("image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
-                let (data, response) = try await URLSession.shared.data(for: request)
+                let (data, response) = try await LimitedURLSession.data(for: request, limit: ResponseSizeLimit.small)
                 if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { continue }
                 guard data.count >= 32 else { continue }
                 guard let ui = ImageDownsampling.downsample(data: data, maxPixel: ImageDownsampling.maxPixel(forSidePoints: size * 2)), ui.size.width > 1 else { continue }

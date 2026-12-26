@@ -248,7 +248,7 @@ struct AddFeedView: View {
         } catch {
             // Try parsing directly as feed
             do {
-                let (data, _) = try await URLSession.shared.data(from: url)
+                let (data, _) = try await LimitedURLSession.data(for: URLRequest(url: url), limit: ResponseSizeLimit.feedXML)
                 let articles = FeedParser.parse(data: data, feedID: UUID(), feedTitle: "")
                 if !articles.isEmpty {
                     let title = FeedNaming.resolveTitle(
@@ -311,7 +311,7 @@ struct AddFeedView: View {
                     "application/rss+xml, application/atom+xml, application/xml, text/xml, */*;q=0.8",
                     forHTTPHeaderField: "Accept"
                 )
-                let (body, response) = try await URLSession.shared.data(for: request)
+                let (body, response) = try await LimitedURLSession.data(for: request, limit: ResponseSizeLimit.feedXML)
                 if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                     failAdd("无法获取源信息（HTTP \(http.statusCode)）")
                     return

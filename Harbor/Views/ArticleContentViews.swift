@@ -1858,7 +1858,7 @@ struct DownsampledArticleImage: View {
                 "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
                 forHTTPHeaderField: "User-Agent"
             )
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await LimitedURLSession.data(for: request, limit: ResponseSizeLimit.imagePrefetch)
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                 return nil
             }
@@ -1999,7 +1999,7 @@ struct FullscreenImageViewer: View {
                    host.contains("visualcapitalist") || host.hasSuffix(".wp.com") {
                     request.setValue("https://www.visualcapitalist.com/", forHTTPHeaderField: "Referer")
                 }
-                let (data, response) = try await URLSession.shared.data(for: request)
+                let (data, response) = try await LimitedURLSession.data(for: request, limit: ResponseSizeLimit.imagePrefetch)
                 if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                     continue
                 }

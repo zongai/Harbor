@@ -114,7 +114,7 @@ enum CommentFetcher {
         }
         let data: Data
         do {
-            let (d, response) = try await session.data(from: apiURL)
+            let (d, response) = try await LimitedURLSession.data(for: URLRequest(url: apiURL), limit: ResponseSizeLimit.comments)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 throw CommentFetchError.network("HN 评论接口失败")
             }
@@ -206,7 +206,7 @@ enum CommentFetcher {
 
         let data: Data
         do {
-            let (d, response) = try await session.data(for: request)
+            let (d, response) = try await LimitedURLSession.data(for: request, limit: ResponseSizeLimit.comments)
             guard let http = response as? HTTPURLResponse else {
                 throw CommentFetchError.network("无效响应")
             }
@@ -273,7 +273,7 @@ enum CommentFetcher {
         // 1) 抓取页面
         let html: String
         do {
-            let (data, response) = try await session.data(from: pageURL)
+            let (data, response) = try await LimitedURLSession.data(for: URLRequest(url: pageURL), limit: ResponseSizeLimit.comments)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                   let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1),
                   !text.isEmpty else {
@@ -351,7 +351,7 @@ enum CommentFetcher {
         let postAPI = origin.appendingPathComponent("api/v1/posts/\(slug)")
         let postData: Data
         do {
-            let (data, response) = try await session.data(from: postAPI)
+            let (data, response) = try await LimitedURLSession.data(for: URLRequest(url: postAPI), limit: ResponseSizeLimit.comments)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 return nil
             }
@@ -381,7 +381,7 @@ enum CommentFetcher {
 
         let data: Data
         do {
-            let (d, response) = try await session.data(from: commentsURL)
+            let (d, response) = try await LimitedURLSession.data(for: URLRequest(url: commentsURL), limit: ResponseSizeLimit.comments)
             guard let http = response as? HTTPURLResponse else {
                 throw CommentFetchError.network("无效响应")
             }

@@ -423,7 +423,7 @@ private struct OPDSCoverImage: View {
             }
         }
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await LimitedURLSession.data(for: request, limit: ResponseSizeLimit.opdsDownload, allowPrivateRedirect: true)
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                 failed = true
                 return

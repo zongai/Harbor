@@ -605,7 +605,7 @@ enum ArticleContentFetcher {
         request.setValue("https://www.scmp.com/", forHTTPHeaderField: "Referer")
         request.cachePolicy = .reloadIgnoringLocalCacheData
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await LimitedURLSession.data(for: request, limit: ResponseSizeLimit.fullContent)
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                 return nil
             }
@@ -769,7 +769,7 @@ enum ArticleContentFetcher {
         request.setValue("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", forHTTPHeaderField: "Accept")
         request.setValue("https://www.sixthtone.com/", forHTTPHeaderField: "Referer")
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await LimitedURLSession.data(for: request, limit: ResponseSizeLimit.fullContent)
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                 return nil
             }
@@ -2412,7 +2412,7 @@ enum ArticleContentFetcher {
                 head.httpMethod = "HEAD"
                 head.setValue(ua, forHTTPHeaderField: "User-Agent")
                 head.setValue("image/webp,image/apng,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
-                let (_, response) = try await URLSession.shared.data(for: head)
+                let (_, response) = try await LimitedURLSession.data(for: head, limit: ResponseSizeLimit.small)
                 if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) {
                     return candidate
                 }
@@ -2424,7 +2424,7 @@ enum ArticleContentFetcher {
                 get.setValue(ua, forHTTPHeaderField: "User-Agent")
                 get.setValue("image/webp,image/apng,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
                 get.setValue("bytes=0-0", forHTTPHeaderField: "Range")
-                let (_, response) = try await URLSession.shared.data(for: get)
+                let (_, response) = try await LimitedURLSession.data(for: get, limit: ResponseSizeLimit.fullContent)
                 if let http = response as? HTTPURLResponse,
                    (200...299).contains(http.statusCode) || http.statusCode == 206 {
                     return candidate
@@ -2665,7 +2665,7 @@ enum ArticleContentFetcher {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(pageURL.absoluteString, forHTTPHeaderField: "Referer")
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await LimitedURLSession.data(for: request, limit: ResponseSizeLimit.fullContent)
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                 return nil
             }

@@ -143,7 +143,7 @@ enum FeedRefreshService {
         }
         request.cachePolicy = .reloadIgnoringLocalCacheData
 
-        let (data, response) = try await HTTP.session.data(for: request)
+        let (data, response) = try await LimitedURLSession.data(for: request, limit: ResponseSizeLimit.feedXML)
                 let http = response as? HTTPURLResponse
         let code = http?.statusCode ?? 0
 

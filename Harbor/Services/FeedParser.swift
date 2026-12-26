@@ -427,7 +427,7 @@ struct FeedDiscovery {
             return [DiscoveredFeed(title: title, url: finalURL.absoluteString)]
         }
 
-        let (data, _) = try await URLSession.shared.data(from: finalURL)
+        let (data, _) = try await LimitedURLSession.data(for: URLRequest(url: finalURL), limit: ResponseSizeLimit.feedXML)
         if RSSHubSupport.looksLikeCloudflareOrHTMLGate(data) {
             throw URLError(.noPermissionsToReadFile)
         }
@@ -447,7 +447,7 @@ struct FeedDiscovery {
                 var request = URLRequest(url: candidate, timeoutInterval: 20)
                 RSSHubSupport.applyRequestHeaders(to: &request)
                 request.cachePolicy = .reloadIgnoringLocalCacheData
-                let (data, response) = try await URLSession.shared.data(for: request)
+                let (data, response) = try await LimitedURLSession.data(for: request, limit: ResponseSizeLimit.feedXML)
                 if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                     lastError = URLError(.badServerResponse)
                     continue

@@ -149,7 +149,7 @@ enum OPDSClient {
             forHTTPHeaderField: "User-Agent"
         )
         applyBasicAuth(to: &req, username: username, password: password)
-        let (data, response) = try await session.data(for: req)
+        let (data, response) = try await LimitedURLSession.data(for: req, limit: ResponseSizeLimit.feedXML, allowPrivateRedirect: true)
         if let http = response as? HTTPURLResponse {
             if http.statusCode == 401 || http.statusCode == 403 {
                 throw OPDSError.unauthorized
@@ -192,6 +192,9 @@ enum OPDSClient {
             }
         }
         let total = response.expectedContentLength
+        if total > 0, total > ResponseSizeLimit.opdsDownload {
+            throw ResponseSizeExceededError(limit: ResponseSizeLimit.opdsDownload, actual: total)
+        }
         let tmp = FileManager.default.temporaryDirectory
             .appendingPathComponent("opds-\(UUID().uuidString).epub")
         FileManager.default.createFile(atPath: tmp.path, contents: nil)
@@ -207,6 +210,10 @@ enum OPDSClient {
                 throw OPDSError.cancelled
             }
             buffer.append(b)
+            if received + Int64(buffer.count) > ResponseSizeLimit.opdsDownload {
+                try? FileManager.default.removeItem(at: tmp)
+                throw ResponseSizeExceededError(limit: ResponseSizeLimit.opdsDownload, actual: received + Int64(buffer.count))
+            }
             if buffer.count >= 32 * 1024 {
                 try handle.write(contentsOf: buffer)
                 received += Int64(buffer.count)

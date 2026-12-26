@@ -425,7 +425,7 @@ enum MyMemoryTranslate {
         guard let url = comps.url else { throw TranslationError.apiError("MyMemory URL 无效") }
         var request = URLRequest(url: url, timeoutInterval: 20)
         request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await LimitedURLSession.data(for: request, limit: ResponseSizeLimit.apiResponse)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw TranslationError.apiError("MyMemory 失败 (\(http.statusCode))")
         }
@@ -729,7 +729,7 @@ func callOpenAICompatibleChat(
         "max_tokens": max(maxTokens, 800)
     ]
     request.httpBody = try? JSONSerialization.data(withJSONObject: body)
-    let (data, response) = try await URLSession.shared.data(for: request)
+    let (data, response) = try await LimitedURLSession.data(for: request, limit: ResponseSizeLimit.apiResponse)
     if let http = response as? HTTPURLResponse, http.statusCode != 200 {
         let msg = String(data: data, encoding: .utf8) ?? "Unknown error"
         throw TranslationError.apiError("API 错误 \(http.statusCode): \(msg.prefix(200))")
@@ -785,7 +785,7 @@ func callGeminiChat(
     }
     request.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
-    let (data, response) = try await URLSession.shared.data(for: request)
+    let (data, response) = try await LimitedURLSession.data(for: request, limit: ResponseSizeLimit.apiResponse)
     if let http = response as? HTTPURLResponse, http.statusCode != 200 {
         let msg = String(data: data, encoding: .utf8) ?? "Unknown error"
         throw TranslationError.apiError("Gemini API 错误 \(http.statusCode): \(msg.prefix(200))")
@@ -824,7 +824,7 @@ func callOpenAICompatible(prompt: String, provider: AIProvider, apiKey: String, 
         "max_tokens": max(maxTokens, 800)
     ]
     request.httpBody = try? JSONSerialization.data(withJSONObject: body)
-    let (data, response) = try await URLSession.shared.data(for: request)
+    let (data, response) = try await LimitedURLSession.data(for: request, limit: ResponseSizeLimit.apiResponse)
     if let http = response as? HTTPURLResponse, http.statusCode != 200 {
         let msg = String(data: data, encoding: .utf8) ?? "Unknown error"
         throw TranslationError.apiError("API 错误 \(http.statusCode): \(msg.prefix(200))")
@@ -873,7 +873,7 @@ func callGemini(prompt: String, provider: AIProvider, apiKey: String) async thro
     ]
     request.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
-    let (data, response) = try await URLSession.shared.data(for: request)
+    let (data, response) = try await LimitedURLSession.data(for: request, limit: ResponseSizeLimit.apiResponse)
 
     if let http = response as? HTTPURLResponse, http.statusCode != 200 {
         let msg = String(data: data, encoding: .utf8) ?? "Unknown error"
