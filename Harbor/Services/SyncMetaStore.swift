@@ -204,7 +204,6 @@ enum SyncMetaStore {
         try? FileManager.default.removeItem(at: url)
         AppStorageEnvironment.defaults.removeObject(forKey: defaultsBackupKey)
     }
-}
 
     // MARK: - Cloud import（应用合并结果；不受 suppressRecording 影响）
 
@@ -233,7 +232,6 @@ enum SyncMetaStore {
                 meta.groups[g.id] = SyncMeta.GroupMeta(name: g.name, nameUpdatedAt: g.nameUpdatedAt, deletedAt: nil)
             }
         }
-        // 用云端墓碑替换同 key 项
         for t in tombstones {
             meta.tombstones.removeAll { $0.kind == t.kind && $0.key == t.key }
             meta.tombstones.append(SyncMeta.Tombstone(kind: t.kind, key: t.key, deletedAt: t.deletedAt, deviceID: t.deviceID))
@@ -250,3 +248,4 @@ enum SyncMetaStore {
         }
         save(meta)
     }
+}
