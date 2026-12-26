@@ -26,12 +26,22 @@ final class TranslationPipelineCoordinator {
 
     func translateWithDeepL(_ text: String, targetLang: String) async throws -> String {
         let high = self.resolvedTranslationConcurrency(for: .deepl) > 1
-        return try await store.apiKeyCoordinator.translateWithDeepLKeys(
-            text: text,
-            targetLang: targetLang,
-            highConcurrency: high
-        ) { text, key, lang in
-            try await DeepLTranslate.translate(text: text, apiKey: key, targetLang: lang)
+        do {
+            return try await store.apiKeyCoordinator.translateWithDeepLKeys(
+                text: text,
+                targetLang: targetLang,
+                highConcurrency: high
+            ) { text, key, lang in
+                try await DeepLTranslate.translate(text: text, apiKey: key, targetLang: lang)
+            }
+        } catch {
+            // 全部 DeepL Key 失败后回退 Google（对齐拆分前行为）
+            let lastError = error
+            do {
+                return try await GoogleTranslate.translate(text: text, targetLang: store.targetLanguage.googleCode)
+            } catch {
+                throw lastError
+            }
         }
     }
 

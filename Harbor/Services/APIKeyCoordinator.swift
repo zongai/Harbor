@@ -60,15 +60,23 @@ final class APIKeyCoordinator {
         }
     }
 
-    static func keyFailureKind(_ error: Error) -> KeyFailureKind {
+        static func keyFailureKind(_ error: Error) -> KeyFailureKind {
         let msg = error.localizedDescription.lowercased()
-        if msg.contains("401") || msg.contains("403") || msg.contains("invalid") || msg.contains("unauthorized") {
-            return .invalid
-        }
-        if msg.contains("429") || msg.contains("rate") || msg.contains("限流") {
-            return .limited
-        }
-        if msg.contains("456") || msg.contains("quota") || msg.contains("配额") {
+        // 先匹配 456 / quota，避免被笼统 "exceed" 误判为 429
+        let quotaTokens = [" 456", "456:", "quota exceeded", "quota_exceeded", "character limit",
+                           "cost limit", "额度耗尽", "配额用尽", "已用尽"]
+        for t in quotaTokens where msg.contains(t) { return .quotaExhausted }
+        if msg.contains("456") { return .quotaExhausted }
+
+        let invalidTokens = ["401", "403", "unauthorized", "forbidden", "invalid api", "invalid key",
+                             "authentication", "鉴权", "授权", "无效", "not valid", "incorrect api"]
+        for t in invalidTokens where msg.contains(t) { return .invalid }
+
+        let limitedTokens = ["429", "rate limit", "too many", "resource exhausted", "限流", "throttle"]
+        for t in limitedTokens where msg.contains(t) { return .limited }
+
+        // 无状态码时的模糊配额词
+        if msg.contains("quota") || msg.contains("额度") || msg.contains("配额") {
             return .quotaExhausted
         }
         return .other
@@ -279,8 +287,15 @@ final class APIKeyCoordinator {
     ) async throws -> String {
         let allKeys = loadDeepLKeys()
         guard !allKeys.isEmpty else { throw TranslationError.apiError("未配置 DeepL API Key") }
-        let keys = deeplKeyCooldown.availableKeys(from: allKeys)
-        guard !keys.isEmpty else { throw TranslationError.apiError("DeepL 全部 Key 不可用") }
+        let available = deeplKeyCooldown.availableKeys(from: allKeys)
+        guard !available.isEmpty else { throw TranslationError.apiError("DeepL 全部 Key 不可用") }
+        // 健康度排序：成功次数高的优先（对齐拆分前 orderedDeepLKeys）
+        let keys = available.sorted { a, b in
+            let sa = deeplKeySuccessCount[deeplFingerprint(a), default: 0]
+            let sb = deeplKeySuccessCount[deeplFingerprint(b), default: 0]
+            if sa != sb { return sa > sb }
+            return a < b
+        }
 
         if highConcurrency {
             let start = deeplKeyRoundRobin % keys.count

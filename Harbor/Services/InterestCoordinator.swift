@@ -1,6 +1,6 @@
 import Foundation
 
-/// 兴趣打分、不感兴趣、正向反馈
+/// 兴趣打分、不感兴趣、正向反馈（行为对齐拆分前 812bb66 / AppStore）
 @MainActor
 @Observable
 final class InterestCoordinator {
@@ -11,52 +11,77 @@ final class InterestCoordinator {
     }
 
     static func interestTokens(from text: String) -> [String] {
-        let lower = text.lowercased()
+        let plain = HTMLUtils.stripTags(text).lowercased()
         var tokens: [String] = []
-        let latin = lower.components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { $0.count >= 3 && $0.count <= 24 }
-        tokens.append(contentsOf: latin.prefix(24))
-        // 简单中文双字窗
-        let hans = lower.filter { $0.unicodeScalars.allSatisfy { s in
-            (0x4E00...0x9FFF).contains(s.value)
-        }}
-        if hans.count >= 2 {
-            let arr = Array(hans)
-            for i in 0..<min(arr.count - 1, 40) {
-                tokens.append(String(arr[i...i+1]))
+        var seen = Set<String>()
+        // 英文词
+        let eng = plain.replacingOccurrences(of: #"[^a-z0-9\s]"#, with: " ", options: .regularExpression)
+        for w in eng.split(whereSeparator: { $0.isWhitespace }) {
+            let s = String(w)
+            guard s.count >= 3, seen.insert(s).inserted else { continue }
+            tokens.append(s)
+        }
+        // 中文双字
+        let chars = Array(plain).filter { ch in
+            ch.unicodeScalars.allSatisfy { s in
+                (s.value >= 0x4E00 && s.value <= 0x9FFF)
             }
         }
-        return Array(Set(tokens)).prefix(48).map { $0 }
+        if chars.count >= 2 {
+            for i in 0..<(chars.count - 1) {
+                let bi = String(chars[i]) + String(chars[i + 1])
+                if seen.insert(bi).inserted { tokens.append(bi) }
+            }
+        }
+        return Array(tokens.prefix(40))
     }
 
     func scoreInterest(for article: Article) -> Double {
+        guard !store.interestWeights.isEmpty else { return 0.5 }
         let tokens = Self.interestTokens(from: article.title + " " + article.summary)
         guard !tokens.isEmpty else { return 0.5 }
         var sum = 0.0
-        var n = 0.0
+        var hit = 0
         for t in tokens {
             if let w = store.interestWeights[t] {
                 sum += w
-                n += 1
+                hit += 1
             }
         }
-        if n == 0 { return 0.5 }
-        let avg = sum / n
-        // map roughly [-2,2] → [0,1]
-        return min(1, max(0, (avg + 2) / 4))
+        if hit == 0 { return 0.45 }
+        let avg = sum / Double(hit)
+        return min(1, max(0, 0.5 + avg * 0.5))
     }
 
     func interestExplanation(for article: Article) -> String? {
+        guard store.smartInterestFilterEnabled, !store.interestWeights.isEmpty else { return nil }
+        if let s = article.interestScore, s >= store.lowInterestThreshold + 0.05 { return nil }
         let tokens = Self.interestTokens(from: article.title + " " + article.summary)
-        let hits = tokens.compactMap { t -> (String, Double)? in
-            guard let w = store.interestWeights[t], abs(w) > 0.05 else { return nil }
-            return (t, w)
+        var pos: [(String, Double)] = []
+        var neg: [(String, Double)] = []
+        for t in tokens {
+            guard let w = store.interestWeights[t] else { continue }
+            if w > 0.05 { pos.append((t, w)) }
+            else if w < -0.05 { neg.append((t, w)) }
         }
-        .sorted { abs($0.1) > abs($1.1) }
-        .prefix(6)
-        guard !hits.isEmpty else { return nil }
-        return hits.map { "\($0.0)(\($0.1 >= 0 ? "+" : "")\(String(format: "%.2f", $0.1)))" }.joined(separator: " · ")
+        pos.sort { $0.1 > $1.1 }
+        neg.sort { $0.1 < $1.1 }
+        var parts: [String] = []
+        if let s = article.interestScore {
+            parts.append(String(format: "兴趣分 %.0f%%", s * 100))
+        }
+        if !neg.isEmpty {
+            let words = neg.prefix(4).map(\.0).joined(separator: "、")
+            parts.append("降权：" + words)
+        }
+        if !pos.isEmpty {
+            let words = pos.prefix(4).map(\.0).joined(separator: "、")
+            parts.append("加权：" + words)
+        }
+        if let s = article.interestScore, s < store.lowInterestThreshold {
+            parts.append("低于阈值，可能沉底或自动已读")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     func applyInterestScoring(toFeed feedID: UUID? = nil) {
@@ -69,25 +94,19 @@ final class InterestCoordinator {
         }
         var changed = false
         for i in targets {
-            for j in store.feeds[i].articles.indices {
-                let article = store.feeds[i].articles[j]
-                let score = scoreInterest(for: article)
-                if store.feeds[i].articles[j].interestScore != score {
-                    store.feeds[i].articles[j].interestScore = score
-                    changed = true
-                }
-                if store.autoMarkLowInterestRead,
-                   !article.isFavorite,
-                   !article.isRead,
-                   score < store.lowInterestThreshold {
-                    store.feeds[i].articles[j].isRead = true
-                    store.articleStateCoordinator.rememberReadLink(store.feeds[i].articles[j].link)
+            var feed = store.feeds[i]
+            for j in feed.articles.indices {
+                let score = scoreInterest(for: feed.articles[j])
+                if feed.articles[j].interestScore != score {
+                    feed.articles[j].interestScore = score
                     changed = true
                 }
             }
-            store.feeds[i].unreadCount = store.feeds[i].articles.filter { !$0.isRead }.count
+            store.feeds[i] = feed
         }
-        if changed { store.saveToStorage() }
+        if changed {
+            store.saveToStorage()
+        }
     }
 
     func markNotInterested(_ article: Article) {
@@ -111,6 +130,7 @@ final class InterestCoordinator {
             let cur = store.interestWeights[t] ?? 0
             store.interestWeights[t] = min(2.0, cur + 0.25)
         }
-        SettingsRepository.save(store.makePersistedSettings())
+        store.persistSettings()
     }
 }
+

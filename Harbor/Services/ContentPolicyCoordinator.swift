@@ -107,7 +107,13 @@ final class ContentPolicyCoordinator {
     func articleBlacklistReason(for article: Article) -> String? {
         let hits = articleBlacklistMatchedTerms(article)
         guard !hits.isEmpty else { return nil }
-        return "命中黑名单：\(hits.joined(separator: "、"))"
+        // 用「」标出关键词，避免 $ 等符号被当成装饰
+        let quoted = hits.prefix(4).map { "「\($0)」" }.joined(separator: "、")
+        var s = "黑名单命中" + quoted
+        if article.isRead {
+            s += " · 已自动标已读"
+        }
+        return s
     }
 
     @discardableResult
