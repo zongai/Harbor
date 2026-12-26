@@ -37,7 +37,7 @@
 - **收藏**（已译显示译文）；**MP3 / 音频卡片**
 - **已读**：打开即标已读；文章黑名单命中自动标已读（列表显示「黑名单命中「关键词」· 已自动标已读」）；清除离线缓存**不**删已读状态
 - **相对时间**：30 天内相对时间，超过显示具体年月日
-- **阅读进度与高亮**：滚动记录进度；选区可高亮保存
+- **阅读进度与高亮**：滚动记录进度；选区可高亮保存；位置不再用百分比冒充段落索引（旧估算值自动忽略）
 
 ### 翻译与 AI
 - **翻译引擎链**：可排序使用列表；限流（429 等）自动切换下一引擎；Google / MyMemory / Lingva / **Yandex** / **Azure·Bing** / Microsoft / DeepL / AI；DeepL·MS 原生批量；结果缓存
@@ -68,6 +68,8 @@
 
 ### 其它
 - 离线缓存（全文 / Feed 快照 / 图片）；**Wi‑Fi 下可预缓存**未读全文与正文图；清除缓存保留订阅与已读
+- **iCloud 同步**：订阅删除/改名墓碑同步；设置与分组折叠按时间 LWW，避免他机旧包覆盖本机新改动；已读/收藏大规模标记合并与容量淘汰
+- **网络安全**：抓取与 API 请求带响应大小上限与重定向校验；公网内容禁止跳私网；跨源剥离认证头；IPv6 私网地址按字节分类识别
 - 设置备份导入 / 导出
 - CI：打 `v*` 标签产出 unsigned IPA 与 Release 说明（不回写文档）
 
@@ -84,7 +86,7 @@ Harbor/
 │   └── SettingsStore.swift      # 用户偏好与引擎配置（独立观察）
 ├── Services/
 │   ├── FeedRepository / SettingsRepository / OfflineCache
-│   ├── FeedRefreshService / FeedParser / NetworkURLPolicy
+│   ├── FeedRefreshService / FeedParser / NetworkURLPolicy / LimitedURLSession
 │   ├── ArticleContentFetcher / RequestDeduper / ImageDownsampling
 │   ├── ArticleSearchService / CommentFetcher
 │   ├── TranslationCoordinator / TranslationServices
@@ -125,7 +127,7 @@ Harbor/
 | Build（`CFBundleVersion`） | `CURRENT_PROJECT_VERSION`（随发布构建递增） |
 | CI 展示 | `vYYYY.MM.DD.NNN-build{run_number}`（见设置页 / AppVersion） |
 
-正式功能以 **main** 与 GitHub Releases 为准。开发分支（如 `ui-redesign-experiment`）上的 UI/性能改动可能尚未并入正式 Release。
+正式功能以 **main** 与 GitHub Releases 为准。当前开发分支 `feature/harbor-refactor` 已包含 iCloud 同步加固、网络防护与 IPv6 等修复；最新包见 [Releases](https://github.com/zongai/Harbor/releases)（如 `v2026.12.26.135-build264`）。
 
 最新构建见 [GitHub Releases](https://github.com/zongai/Harbor/releases) 与 [Actions](https://github.com/zongai/Harbor/actions)。
 

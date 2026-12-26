@@ -1,18 +1,24 @@
 # Changelog
 
-## v1.3-135
+## [2026.12.26.135] - 2026-12-26
 
-### 修复（feature/harbor-refactor · R00–R07）
-- iCloud：删除/改名墓碑同步、设置与折叠 LWW 时间戳
-- 已读/收藏：字典合并、SyncMeta 防抖、短哈希压缩与容量淘汰
-- 网络：LimitedURLSession 全路径迁移、响应大小上限、跨源敏感头剥离
-- IPv6：inet_pton 分类（展开回环/ULA/mapped）
-- MinimalZip：inflate 死循环防护；测试与 PersistenceQueue 恢复
-- 阅读位置：停止用 progress×100 冒充段落索引
+相对：`v1.3-134` / 构建 `v2026.12.26.135-build264`（分支 `feature/harbor-refactor`）
 
-### 未完成（不阻塞本构建）
-- R08 段落锚点 scroll 恢复 UI
-- R09 对话/设置失败三态备份
+### Fixed
+- **iCloud 删除与改名**：无记录时间戳按 `distantPast`；墓碑优先；合并结果写回 SyncMeta，避免删除订阅被旧设备复活
+- **设置与折叠不被覆盖**：`settingsUpdatedAt` / `collapsedUpdatedAt` LWW；仅用户操作推进本机时间；全新安装仍可接收云端设置
+- **阅读位置**：停止用 `progress×100` 冒充段落索引；识别并忽略旧估算值
+- **MinimalZip**：损坏 deflate 流有迭代/无进展上限，避免死循环；测试用 ZIP 构造修正
+
+### Improved
+- **已读 / 收藏同步**：字典合并（万级标记可用）；SyncMeta 内存缓存 + 防抖落盘；push 时 meta ∪ 历史集合；标记短哈希压缩与按时间淘汰，尽量不整包拒绝
+- **网络防护**：公网请求统一走 `LimitedURLSession`（大小上限、Content-Length 预检、跨源剥离 Authorization/Cookie/API Key、公网禁止跳私网）；Feed 上限 10 MiB，OPDS 下载 200 MiB；恢复 shared Cookie/缓存行为
+- **IPv6**：`inet_pton` 字节分类（展开回环、ULA、链路本地、mapped/NAT64）；域名（如 fdroid.org）不误杀
+- **feeds 加载失败**：禁止覆盖本地订阅文件；`PersistenceQueue` / `PersistenceError` 保留
+
+### Known gaps（本版本未完成）
+- 阅读页段落锚点滚动恢复 UI（R08）
+- 对话 / 设置 / 书库失败三态与备份（R09 部分）
 
 ## [1.3-134] - 2026-12-23
 
