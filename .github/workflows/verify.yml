@@ -1,0 +1,67 @@
+name: Verify
+
+on:
+  push:
+    branches:
+      - "feature/harbor-refactor"
+      - "ai/**"
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: check_sources.py
+        run: python3 .harbor-agent/check_sources.py
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer || \
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+
+      - name: Resolve simulator
+        id: sim
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json,sys,re
+          data=json.load(sys.stdin)["devices"]
+          for rt,devs in sorted(data.items(), reverse=True):
+              m=re.search(r"iOS-(\d+)", rt)
+              if m and int(m.group(1))>=18:
+                  for d in devs:
+                      if d.get("name","").startswith("iPhone") and d.get("isAvailable", True):
+                          print(d["udid"]); sys.exit(0)
+          sys.exit("no iOS 18+ iPhone simulator")
+          ')
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          echo "Using simulator $UDID"
+
+      - name: xcodebuild test
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project Harbor.xcodeproj \
+            -scheme Harbor \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath "${RUNNER_TEMP}/harbor-verify-build" \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee "${RUNNER_TEMP}/xcodebuild-test.log" | xcpretty || \
+          xcodebuild test \
+            -project Harbor.xcodeproj \
+            -scheme Harbor \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath "${RUNNER_TEMP}/harbor-verify-build" \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee "${RUNNER_TEMP}/xcodebuild-test.log"
+
+      - name: Upload test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-test-log
+          path: ${{ runner.temp }}/xcodebuild-test.log

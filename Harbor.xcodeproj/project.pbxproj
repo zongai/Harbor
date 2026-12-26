@@ -75,6 +75,7 @@
 		5C010000000000000000007C /* SummaryPresetCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Services/SummaryPresetCoordinator.swift"; sourceTree = "<group>"; };
 		5C0100000000000000000078 /* SettingsIOCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Services/SettingsIOCoordinator.swift"; sourceTree = "<group>"; };
 		5C0100000000000000000073 /* SyncMetaStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncMetaStoreTests.swift; sourceTree = "<group>"; };
+		5C0100000000000000000059 /* ThemeContrastTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeContrastTests.swift; sourceTree = "<group>"; };
 		5C0100000000000000000074 /* ICloudMergeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ICloudMergeTests.swift; sourceTree = "<group>"; };
 
 		5C0100000000000000000066 /* ArticleStateCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Services/ArticleStateCoordinator.swift"; sourceTree = "<group>"; };

@@ -25,7 +25,10 @@ fi
 
 command -v gh >/dev/null 2>&1 || { echo "需要 Xcode，或已登录的 gh CLI"; exit 1; }
 branch=$(git branch --show-current)
-case "$branch" in ai/*) ;; *) echo "远程验证只允许在 ai/ 分支"; exit 1 ;; esac
+case "$branch" in
+  ai/*|feature/harbor-refactor) ;;
+  *) echo "远程验证只允许在 ai/* 或 feature/harbor-refactor 分支（当前: $branch）"; exit 1 ;;
+esac
 git add -A
 git diff --cached --quiet || git commit -qm "wip: verify"
 git push -qf origin "HEAD:$branch"
