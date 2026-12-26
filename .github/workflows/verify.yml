@@ -31,8 +31,6 @@ jobs:
             fi
           done
           xcodebuild -version
-          xcrun simctl list runtimes || true
-          xcrun simctl list devices available || true
 
       - name: Resolve simulator destination
         id: sim
@@ -42,13 +40,14 @@ jobs:
           data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"], text=True))
           candidates = []
           for rt, devs in data.get("devices", {}).items():
+              # Prefer classic iOS 18.x for this project (deployment 18)
               m = re.search(r"iOS[ -](\d+)(?:\.(\d+))?", rt)
               if not m:
                   continue
               major = int(m.group(1))
               minor = int(m.group(2) or 0)
-              if major < 18:
-                  continue
+              # Prefer 18.x; allow 19–26 only as fallback
+              tier = 0 if major == 18 else (1 if major < 26 else 2)
               for d in devs:
                   name = d.get("name") or ""
                   if not name.startswith("iPhone"):
@@ -58,22 +57,24 @@ jobs:
                   udid = d.get("udid")
                   if not udid:
                       continue
-                  rank = major * 100 + minor
-                  prefer = 2 if "iPhone 16" in name else (1 if "iPhone 15" in name else 0)
-                  candidates.append((rank, prefer, name, udid, rt))
+                  prefer = 0
+                  if name == "iPhone 16":
+                      prefer = 3
+                  elif "iPhone 16 Pro" in name and "Max" not in name:
+                      prefer = 2
+                  elif "iPhone 16" in name:
+                      prefer = 1
+                  # lower tier first, then higher prefer, then higher minor
+                  candidates.append((tier, -prefer, -major, -minor, name, udid, rt))
           if not candidates:
-              print("no iOS 18+ iPhone simulator", file=sys.stderr)
+              print("no iPhone simulator", file=sys.stderr)
               sys.exit(1)
-          candidates.sort(reverse=True)
-          rank, prefer, name, udid, rt = candidates[0]
-          os_m = re.search(r"iOS[ -]([\d.]+)", rt)
-          os_ver = os_m.group(1) if os_m else None
-          if os_ver:
-              dest = f"platform=iOS Simulator,name={name},OS={os_ver}"
-          else:
-              dest = f"platform=iOS Simulator,id={udid}"
+          candidates.sort()
+          tier, _, major, minor, name, udid, rt = candidates[0]
+          # id-only destination is reliable across OS version string mismatches
+          dest = f"platform=iOS Simulator,id={udid}"
           print(dest)
-          print(f"Selected {name} ({rt}) {udid}", file=sys.stderr)
+          print(f"Selected {name} {udid} ({rt})", file=sys.stderr)
           PY
           )
           echo "dest=$DEST" >> "$GITHUB_OUTPUT"
@@ -95,9 +96,9 @@ jobs:
         run: |
           if [ -f "${RUNNER_TEMP}/xcodebuild-test.log" ]; then
             echo "==== suite lines ===="
-            grep -E "Test Suite|Executed [0-9]+ test| failed |error:" "${RUNNER_TEMP}/xcodebuild-test.log" | tail -80 || true
+            grep -E "Test Suite|Executed [0-9]+ test| failed |error:" "${RUNNER_TEMP}/xcodebuild-test.log" | tail -100 || true
             echo "==== tail ===="
-            tail -40 "${RUNNER_TEMP}/xcodebuild-test.log"
+            tail -50 "${RUNNER_TEMP}/xcodebuild-test.log"
           fi
 
       - name: Upload test log
