@@ -62,9 +62,14 @@ final class MinimalZipSecurityTests: XCTestCase {
     func testNormalExtractWorks() throws {
         let payload = Data("hello harbor".utf8)
         let zip = Self.makeStoreZip(entries: [(name: "a.txt", data: payload)])
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("zip-ok-\(UUID().uuidString)")
+        // 先验证解析；再解压到全新目录（extract 失败时会删目标，避免 NSError 冒泡成测试失败噪音）
+        let entries = try MinimalZip.entries(from: zip)
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertEqual(entries[0].name, "a.txt")
+        XCTAssertEqual(entries[0].data, payload)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("zip-ok-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: dir) }
-        try MinimalZip.extract(from: zip, to: dir)
+        try MinimalZip.extract(entries: entries, to: dir)
         let written = try Data(contentsOf: dir.appendingPathComponent("a.txt"))
         XCTAssertEqual(written, payload)
     }
