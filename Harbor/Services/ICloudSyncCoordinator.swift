@@ -274,42 +274,53 @@ final class ICloudSyncCoordinator {
     }
 
     private func applyFlags(_ readFlags: [ICloudSyncService.FlagEntry], favorite: [ICloudSyncService.FlagEntry]) {
-        var reads = store.readArticleLinks
+        // R04：字典查找，链接只规范化一次
+        var readMap: [String: Bool] = [:]
+        readMap.reserveCapacity(readFlags.count)
         for f in readFlags {
             let key = AppStore.canonicalLink(f.link)
             guard !key.isEmpty else { continue }
-            if f.value {
-                reads.insert(key)
-            } else {
-                reads.remove(key)
-            }
+            readMap[key] = f.value
+            // 兼容短哈希键：同时建立 compact 映射
+            let compact = ICloudSyncService.compactLinkKey(key)
+            if compact != key { readMap[compact] = f.value }
         }
-        store.readArticleLinks = reads
-
-        var favs = store.favoriteArticleLinks
+        var favMap: [String: Bool] = [:]
+        favMap.reserveCapacity(favorite.count)
         for f in favorite {
             let key = AppStore.canonicalLink(f.link)
             guard !key.isEmpty else { continue }
-            if f.value {
-                favs.insert(key)
-            } else {
-                favs.remove(key)
-            }
+            favMap[key] = f.value
+            let compact = ICloudSyncService.compactLinkKey(key)
+            if compact != key { favMap[compact] = f.value }
+        }
+
+        var reads = store.readArticleLinks
+        for (key, value) in readMap where key.count > 16 || key.contains("://") || key.contains(".") {
+            // 仅全链接写入本机集合（短哈希无法还原 URL）
+            if value { reads.insert(key) } else { reads.remove(key) }
+        }
+        // 短哈希 true 项无法还原，保留原 reads；false 短哈希见文章层
+        store.readArticleLinks = reads
+
+        var favs = store.favoriteArticleLinks
+        for (key, value) in favMap where key.count > 16 || key.contains("://") || key.contains(".") {
+            if value { favs.insert(key) } else { favs.remove(key) }
         }
         store.favoriteArticleLinks = favs
 
-        // 应用到文章实例
         for i in store.feeds.indices {
             for j in store.feeds[i].articles.indices {
                 let key = AppStore.canonicalLink(store.feeds[i].articles[j].link)
                 guard !key.isEmpty else { continue }
-                if let rf = readFlags.first(where: { AppStore.canonicalLink($0.link) == key }) {
-                    store.feeds[i].articles[j].isRead = rf.value
+                let compact = ICloudSyncService.compactLinkKey(key)
+                if let v = readMap[key] ?? readMap[compact] {
+                    store.feeds[i].articles[j].isRead = v
                 } else if reads.contains(key) {
                     store.feeds[i].articles[j].isRead = true
                 }
-                if let ff = favorite.first(where: { AppStore.canonicalLink($0.link) == key }) {
-                    store.feeds[i].articles[j].isFavorite = ff.value
+                if let v = favMap[key] ?? favMap[compact] {
+                    store.feeds[i].articles[j].isFavorite = v
                 } else if favs.contains(key) {
                     store.feeds[i].articles[j].isFavorite = true
                 }

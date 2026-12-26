@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// iCloud Key-Value 同步：订阅源元数据、分组、设置、已读链接、收藏链接。
 /// 正文与缓存仍仅存本机；换机后刷新即可重新拉取文章。
@@ -161,7 +162,7 @@ enum ICloudSyncService {
     struct SnapshotV2: Codable {
         var version: Int = 2
         /// 结构版本：>=3 起订阅无记录时间戳视为 distantPast；旧包解码后馈时间会被压成 distantPast
-        var structureVersion: Int = 3
+        var structureVersion: Int = 4
         var updatedAt: Date
         var deviceID: String
         var feeds: [FeedRecordV2]
@@ -191,7 +192,7 @@ enum ICloudSyncService {
 
         init(
             version: Int = 2,
-            structureVersion: Int = 3,
+            structureVersion: Int = 4,
             updatedAt: Date,
             deviceID: String,
             feeds: [FeedRecordV2],
@@ -364,14 +365,35 @@ enum ICloudSyncService {
         }
         let tombs = tombstones ?? snapshotTombstonesFromMeta()
         let flags = flagEntriesFromMeta()
-        // 若 meta 无 flag，用集合回填为 true
-        var readFlags = flags.read
-        if readFlags.isEmpty {
-            readFlags = readLinks.map { FlagEntry(link: $0, value: true, updatedAt: .distantPast) }
+        // R04：上传集合 = meta 标记 ∪ 历史集合（历史按 distantPast）
+        var readByKey: [String: FlagEntry] = [:]
+        for e in flags.read {
+            let k = AppStore.canonicalLink(e.link)
+            guard !k.isEmpty else { continue }
+            readByKey[k] = FlagEntry(link: k, value: e.value, updatedAt: e.updatedAt)
         }
-        var favFlags = flags.favorite
-        if favFlags.isEmpty {
-            favFlags = favoriteLinks.map { FlagEntry(link: $0, value: true, updatedAt: .distantPast) }
+        for link in readLinks {
+            let k = AppStore.canonicalLink(link)
+            guard !k.isEmpty, readByKey[k] == nil else { continue }
+            readByKey[k] = FlagEntry(link: k, value: true, updatedAt: .distantPast)
+        }
+        var favByKey: [String: FlagEntry] = [:]
+        for e in flags.favorite {
+            let k = AppStore.canonicalLink(e.link)
+            guard !k.isEmpty else { continue }
+            favByKey[k] = FlagEntry(link: k, value: e.value, updatedAt: e.updatedAt)
+        }
+        for link in favoriteLinks {
+            let k = AppStore.canonicalLink(link)
+            guard !k.isEmpty, favByKey[k] == nil else { continue }
+            favByKey[k] = FlagEntry(link: k, value: true, updatedAt: .distantPast)
+        }
+        // 容量：flags 用 compact 键，readLinks 仅由 true flags 推导（不双份长 URL）
+        var readFlags = readByKey.values.map {
+            FlagEntry(link: compactLinkKey($0.link), value: $0.value, updatedAt: $0.updatedAt)
+        }
+        var favFlags = favByKey.values.map {
+            FlagEntry(link: compactLinkKey($0.link), value: $0.value, updatedAt: $0.updatedAt)
         }
         let trueReads = readFlags.filter(\.value).map(\.link)
         let trueFavs = favFlags.filter(\.value).map(\.link)
@@ -393,18 +415,52 @@ enum ICloudSyncService {
             collapsedUpdatedAt: collapsedUpdatedAt
         )
         guard let data = try? JSONEncoder().encode(snap) else { return false }
-        snap = trimSnapshot(snap, dataSize: data.count)
+        snap = trimSnapshotUntilFits(snap, initialSize: data.count)
         guard let finalData = try? JSONEncoder().encode(snap) else { return false }
         if finalData.count > maxSnapshotSize {
-            lastPushRejectedForCapacity = true
-            return false
+            // 仍超限：再砍 flags 至极小
+            snap.readFlags = Array(snap.readFlags.sorted { $0.updatedAt > $1.updatedAt }.prefix(100))
+            snap.favoriteFlags = Array(snap.favoriteFlags.sorted { $0.updatedAt > $1.updatedAt }.prefix(100))
+            snap.readLinks = snap.readFlags.filter(\.value).map(\.link)
+            snap.favoriteLinks = snap.favoriteFlags.filter(\.value).map(\.link)
+            guard let tiny = try? JSONEncoder().encode(snap), tiny.count <= maxSnapshotSize else {
+                lastPushRejectedForCapacity = true
+                return false
+            }
+            store.set(tiny, forKey: snapshotKeyV2)
+        } else {
+            store.set(finalData, forKey: snapshotKeyV2)
         }
-        store.set(finalData, forKey: snapshotKeyV2)
-        // D4：只写 v2，不写 v1
+        // 写入成功后删除 v1 键
+        store.removeObject(forKey: snapshotKeyV1)
         lastLocalPushAt = now
         lastPushRejectedForCapacity = false
         store.synchronize()
+        SyncMetaStore.flushToDiskNow()
         return true
+    }
+
+    /// 按时间淘汰 flags/tombstones/feeds 直到编码小于上限
+    private static func trimSnapshotUntilFits(_ snap: SnapshotV2, initialSize: Int) -> SnapshotV2 {
+        var result = snap
+        var size = initialSize
+        var guardCount = 0
+        while size > maxSnapshotSize && guardCount < 20 {
+            result = trimSnapshot(result, dataSize: size)
+            size = (try? JSONEncoder().encode(result))?.count ?? size
+            // 进一步砍半
+            if size > maxSnapshotSize {
+                let nRead = max(50, result.readFlags.count / 2)
+                let nFav = max(50, result.favoriteFlags.count / 2)
+                result.readFlags = Array(result.readFlags.sorted { $0.updatedAt > $1.updatedAt }.prefix(nRead))
+                result.favoriteFlags = Array(result.favoriteFlags.sorted { $0.updatedAt > $1.updatedAt }.prefix(nFav))
+                result.readLinks = result.readFlags.filter(\.value).map(\.link)
+                result.favoriteLinks = result.favoriteFlags.filter(\.value).map(\.link)
+                size = (try? JSONEncoder().encode(result))?.count ?? size
+            }
+            guardCount += 1
+        }
+        return result
     }
 
     /// 拉取云端最新快照（优先 v2，回退 v1）
@@ -493,6 +549,12 @@ enum ICloudSyncService {
         if let token {
             NotificationCenter.default.removeObserver(token)
         }
+    }
+
+        /// 规范化链接的 SHA-256 前 16 个十六进制字符（容量压缩）
+    static func compactLinkKey(_ canonical: String) -> String {
+        let digest = SHA256.hash(data: Data(canonical.utf8))
+        return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
     // MARK: - 纯函数合并
@@ -602,13 +664,24 @@ enum ICloudSyncService {
         let mergedGroups = groupMap.values.sorted { $0.sortOrder < $1.sortOrder || ($0.sortOrder == $1.sortOrder && $0.name < $1.name) }
 
         // 已读 / 收藏：Flag LWW，相等偏 true（D3）
+        func flagKey(_ link: String) -> String {
+            let c = AppStore.canonicalLink(link)
+            guard !c.isEmpty else { return "" }
+            // 已是 16 位 hex 压缩键则原样使用
+            if c.count == 16, c.unicodeScalars.allSatisfy({ CharacterSet(charactersIn: "0123456789abcdef").contains($0) }) {
+                return c
+            }
+            return compactLinkKey(c)
+        }
         func mergeFlags(local: [FlagEntry], remote: [FlagEntry], legacyTrue: [String]) -> [FlagEntry] {
             var map: [String: FlagEntry] = [:]
             for link in legacyTrue {
-                map[link] = FlagEntry(link: link, value: true, updatedAt: .distantPast)
+                let key = flagKey(link)
+                guard !key.isEmpty else { continue }
+                map[key] = FlagEntry(link: key, value: true, updatedAt: .distantPast)
             }
             for e in local + remote {
-                let key = AppStore.canonicalLink(e.link)
+                let key = flagKey(e.link)
                 guard !key.isEmpty else { continue }
                 if let old = map[key] {
                     if e.updatedAt > old.updatedAt {

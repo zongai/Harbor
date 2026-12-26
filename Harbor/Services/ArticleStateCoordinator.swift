@@ -203,11 +203,19 @@ final class ArticleStateCoordinator {
 
     func markAllAsRead(in feedID: UUID) {
         guard let i = store.feeds.firstIndex(where: { $0.id == feedID }) else { return }
+        var batch: [(String, Bool)] = []
         var changed = false
         for j in store.feeds[i].articles.indices where !store.feeds[i].articles[j].isRead {
             store.feeds[i].articles[j].isRead = true
-            rememberReadLink(store.feeds[i].articles[j].link)
+            let key = AppStore.canonicalLink(store.feeds[i].articles[j].link)
+            if !key.isEmpty, readLinks.insert(key).inserted {
+                batch.append((key, true))
+            }
             changed = true
+        }
+        if !batch.isEmpty {
+            SyncMetaStore.recordReadStates(batch)
+            persistReadLinks()
         }
         if changed {
             store.feeds[i].unreadCount = 0

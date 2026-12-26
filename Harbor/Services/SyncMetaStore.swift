@@ -46,23 +46,36 @@ enum SyncMetaStore {
     /// 应用远端合并期间为 true，禁止产生新的本地修改记录
     static var suppressRecording = false
 
+    // R04：内存缓存 + 防抖落盘（去掉 UserDefaults 整份备份）
+    private static var memoryCache: SyncMeta?
+    private static var cacheDirty = false
+    private static var flushWorkItem: DispatchWorkItem?
+    private static let flushQueue = DispatchQueue(label: "harbor.syncmeta.flush")
+
     private static var fileURL: URL {
         AppStorageEnvironment.fileRoot.appendingPathComponent(fileName, isDirectory: false)
     }
 
-    // MARK: - Load / Save
+        // MARK: - Load / Save
 
     static func load() -> SyncMeta {
+        if let memoryCache { return memoryCache }
         let url = fileURL
         if let data = try? Data(contentsOf: url),
            let meta = try? JSONDecoder().decode(SyncMeta.self, from: data) {
+            memoryCache = meta
             return meta
         }
+        // 一次性迁移旧 UserDefaults 备份后删除
         if let data = AppStorageEnvironment.defaults.data(forKey: defaultsBackupKey),
            let meta = try? JSONDecoder().decode(SyncMeta.self, from: data) {
+            memoryCache = meta
+            save(meta) // 写磁盘并清 UD
             return meta
         }
-        return SyncMeta(deviceID: ICloudSyncService.deviceID)
+        let empty = SyncMeta(deviceID: ICloudSyncService.deviceID)
+        memoryCache = empty
+        return empty
     }
 
     static func save(_ meta: SyncMeta) {
@@ -71,18 +84,32 @@ enum SyncMetaStore {
             m.deviceID = ICloudSyncService.deviceID
         }
         m = pruneExpired(m, now: Date())
+        memoryCache = m
+        cacheDirty = true
+        scheduleDebouncedFlush()
+    }
+
+    private static func scheduleDebouncedFlush() {
+        flushWorkItem?.cancel()
+        let work = DispatchWorkItem { flushToDiskNow() }
+        flushWorkItem = work
+        flushQueue.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+
+    /// 进后台或关键路径强制落盘
+    static func flushToDiskNow() {
+        flushWorkItem?.cancel()
+        flushWorkItem = nil
+        guard cacheDirty, var m = memoryCache else { return }
+        m = pruneExpired(m, now: Date())
+        memoryCache = m
         guard let data = try? JSONEncoder().encode(m) else { return }
         let url = fileURL
         let dir = url.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        do {
-            try data.write(to: url, options: .atomic)
-        } catch {
-            // 磁盘失败时仍写入 suite，避免完全丢元数据
-            AppStorageEnvironment.defaults.set(data, forKey: defaultsBackupKey)
-            return
-        }
-        AppStorageEnvironment.defaults.set(data, forKey: defaultsBackupKey)
+        try? data.write(to: url, options: .atomic)
+        AppStorageEnvironment.defaults.removeObject(forKey: defaultsBackupKey)
+        cacheDirty = false
     }
 
     static func pruneExpired(_ meta: SyncMeta, now: Date) -> SyncMeta {
@@ -177,10 +204,18 @@ enum SyncMetaStore {
     }
 
     static func recordReadState(canonicalLink: String, value: Bool, at date: Date = Date()) {
-        let key = canonicalLink.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { return }
+        recordReadStates([(canonicalLink, value)], at: date)
+    }
+
+    /// 批量记录已读，单次 mutate / 防抖落盘
+    static func recordReadStates(_ items: [(String, Bool)], at date: Date = Date()) {
+        guard !items.isEmpty else { return }
         mutate { meta in
-            meta.read[key] = SyncMeta.FlagState(value: value, updatedAt: date)
+            for (link, value) in items {
+                let key = link.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !key.isEmpty else { continue }
+                meta.read[key] = SyncMeta.FlagState(value: value, updatedAt: date)
+            }
         }
     }
 
@@ -200,6 +235,10 @@ enum SyncMetaStore {
     /// 测试辅助：清空当前环境中的 meta
     static func resetForTesting() {
         suppressRecording = false
+        memoryCache = nil
+        cacheDirty = false
+        flushWorkItem?.cancel()
+        flushWorkItem = nil
         let url = fileURL
         try? FileManager.default.removeItem(at: url)
         AppStorageEnvironment.defaults.removeObject(forKey: defaultsBackupKey)
