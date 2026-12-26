@@ -39,7 +39,7 @@ final class OfflineCacheLoadTests: XCTestCase {
 
         // 原文件内容应保持不变（未被覆盖）
         let remaining = try String(data: Data(contentsOf: feedsURL), encoding: .utf8)
-        XCTAssertTrue(remaining.contains("CORRUPT"), "原文件不应被修改：\(remaining ?? "")")
+        XCTAssertTrue((remaining ?? "").contains("CORRUPT"), "原文件不应被修改：\(remaining ?? "")")
 
         // 备份文件应存在
         let backups = try FileManager.default.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil)
