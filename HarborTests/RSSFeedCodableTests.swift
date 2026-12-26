@@ -84,7 +84,7 @@ final class RSSFeedCodableTests: XCTestCase {
         XCTAssertEqual(article.translationEngineName, "Google 翻译")
         XCTAssertEqual(article.aiSummary, "AI 生成摘要")
         XCTAssertEqual(article.aiSummaryProvider, "Gemini")
-        XCTAssertEqual(article.interestScore, 0.85, accuracy: 0.0001)
+        XCTAssertEqual(article.interestScore ?? -1, 0.85, accuracy: 0.0001)
         XCTAssertTrue(article.hasFullContent)
         XCTAssertEqual(article.commentsURL, "https://example.com/article/1/comments")
         XCTAssertEqual(article.readingProgress, 0.5, accuracy: 0.0001)
