@@ -169,42 +169,7 @@ struct OPDSBrowserView: View {
         .appScreenBackground()
         .navigationTitle(feed?.title ?? rootTitle)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    isSelecting.toggle()
-                    if !isSelecting { selectedIDs.removeAll() }
-                } label: {
-                    Text(isSelecting ? "完成" : "选择")
-                        .font(AppTypography.caption())
-                }
-            }
-            if isSelecting {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("下载(\(selectedIDs.count))") {
-                        batchDownloadSelected()
-                    }
-                    .disabled(selectedIDs.isEmpty)
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    useListLayout.toggle()
-                } label: {
-                    Image(systemName: useListLayout ? "square.grid.2x2" : "list.bullet")
-                }
-                .accessibilityLabel(useListLayout ? "网格视图" : "列表视图")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    showOnlyNotInLibrary.toggle()
-                } label: {
-                    Text(showOnlyNotInLibrary ? "未入库" : "全部")
-                        .font(AppTypography.caption())
-                }
-                .accessibilityLabel(showOnlyNotInLibrary ? "当前仅显示未入库，点按显示全部" : "当前显示全部，点按仅未入库")
-            }
-        }
+        .toolbar { browserToolbar }
         .searchable(text: $searchText, prompt: "搜索本页书名/作者")
         .sheet(item: $detailEntry) { entry in
             NavigationStack {
@@ -242,6 +207,45 @@ struct OPDSBrowserView: View {
         .onDisappear { /* O3: 不取消队列下载 */ }
     }
 
+
+
+    @ToolbarContentBuilder
+    private var browserToolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                isSelecting.toggle()
+                if !isSelecting { selectedIDs.removeAll() }
+            } label: {
+                Text(isSelecting ? "完成" : "选择")
+                    .font(AppTypography.caption())
+            }
+        }
+        if isSelecting {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("下载(\(selectedIDs.count))") {
+                    batchDownloadSelected()
+                }
+                .disabled(selectedIDs.isEmpty)
+            }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                useListLayout.toggle()
+            } label: {
+                Image(systemName: useListLayout ? "square.grid.2x2" : "list.bullet")
+            }
+            .accessibilityLabel(useListLayout ? "网格视图" : "列表视图")
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                showOnlyNotInLibrary.toggle()
+            } label: {
+                Text(showOnlyNotInLibrary ? "未入库" : "全部")
+                    .font(AppTypography.caption())
+            }
+            .accessibilityLabel(showOnlyNotInLibrary ? "当前仅显示未入库，点按显示全部" : "当前显示全部，点按仅未入库")
+        }
+    }
 
     @ViewBuilder
     private var publicationsBlock: some View {
@@ -342,6 +346,17 @@ struct OPDSBrowserView: View {
             errorMessage = error.localizedDescription
         }
         isLoading = false
+    }
+
+    private func batchDownloadSelected() {
+        let map = Dictionary(uniqueKeysWithValues: publicationEntries.map { ($0.id, $0) })
+        for id in selectedIDs {
+            guard let entry = map[id] else { continue }
+            startDownload(entry)
+        }
+        selectedIDs.removeAll()
+        isSelecting = false
+        statusMessage = "已加入批量下载队列"
     }
 
     private func startDownload(_ entry: OPDSEntry) {
