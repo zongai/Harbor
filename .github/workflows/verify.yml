@@ -84,14 +84,14 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild -resolvePackageDependencies \
-            -project Harbor.xcodeproj \
+            -workspace Harbor.xcworkspace \
             -scheme Harbor
 
       - name: xcodebuild test
         run: |
           set -o pipefail
           xcodebuild test \
-            -project Harbor.xcodeproj \
+            -workspace Harbor.xcworkspace \
             -scheme Harbor \
             -destination "${{ steps.sim.outputs.dest }}" \
             -derivedDataPath "${RUNNER_TEMP}/harbor-verify-build" \
