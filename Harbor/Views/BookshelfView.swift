@@ -24,6 +24,7 @@ struct BookshelfView: View {
     @State private var batchWorkingBookID: UUID?
     /// 显式导航栈，避免透明 NavigationLink 导致返回异常
     @State private var path = NavigationPath()
+    @State private var prototypeBook: Book?
 
     private var recentBooks: [Book] {
         library.books
@@ -178,6 +179,16 @@ struct BookshelfView: View {
             } message: {
                 Text(importError ?? "")
             }
+            .sheet(item: $prototypeBook) { book in
+                NavigationStack {
+                    ReadiumPrototypeView(book: book)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("关闭") { prototypeBook = nil }
+                            }
+                        }
+                }
+            }
             .sheet(item: $batchPickerBook) { book in
                 BookBatchStartPicker(
                     book: book,
@@ -295,6 +306,12 @@ struct BookshelfView: View {
             targetLanguage: store.targetLanguage.rawValue
         )
         let resumeTTSIdx = BookJobProgress.resolveTTSStart(book: book)
+        Button {
+            prototypeBook = book
+        } label: {
+            Label("Readium 原型…", systemImage: "eyeglasses")
+        }
+        Divider()
 
         if canResumeTranslate {
             Button {
