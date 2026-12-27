@@ -199,8 +199,6 @@ struct OPDSBrowserView: View {
                     statusMessage = "正在导入书架…"
                     let book = try await library.importEPUB(from: file)
                     try? FileManager.default.removeItem(at: file)
-                    libraryTitleKeys.insert(Self.normalizeTitle(book.title))
-                    libraryTitleKeys.insert(Self.normalizeTitle(title))
                     statusMessage = "已加入书架：\(book.title)"
                     NotificationCenter.default.post(name: .harborBookDataDidImport, object: nil)
                 } catch {
