@@ -32,10 +32,17 @@ final class EPUBHTMLSanitizerTests: XCTestCase {
         XCTAssertTrue(out.contains("ok"))
     }
 
-    func testRemoteBlockerRuleJSONIsValid() {
-        let data = Data(EPUBRemoteRequestBlocker.ruleListJSON.utf8)
-        let obj = try? JSONSerialization.jsonObject(with: data)
-        XCTAssertNotNil(obj)
-        XCTAssertTrue(EPUBRemoteRequestBlocker.ruleListJSON.contains("https?://"))
+    func testRemoteBlockerRuleJSONIsValid() throws {
+        let json = EPUBRemoteRequestBlocker.ruleListJSON
+        let data = Data(json.utf8)
+        let obj = try JSONSerialization.jsonObject(with: data)
+        guard let arr = obj as? [[String: Any]], let first = arr.first else {
+            XCTFail("expected rule array")
+            return
+        }
+        let trigger = first["trigger"] as? [String: Any]
+        let filter = trigger?["url-filter"] as? String
+        XCTAssertEqual(filter, "https?://.*")
+        XCTAssertEqual(first["action"] as? [String: String], ["type": "block"])
     }
 }
