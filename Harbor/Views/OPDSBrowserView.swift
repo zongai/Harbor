@@ -136,52 +136,7 @@ struct OPDSBrowserView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.top, 40)
                         } else if !publicationEntries.isEmpty {
-                            if useListLayout {
-                                LazyVStack(spacing: 8) {
-                                    ForEach(publicationEntries) { entry in
-                                        Button { detailEntry = entry } label: {
-                                            HStack(alignment: .top, spacing: 12) {
-                                                VStack(alignment: .leading, spacing: 4) {
-                                                    Text(entry.title)
-                                                        .font(AppTypography.listTitle())
-                                                        .foregroundStyle(theme.text)
-                                                        .multilineTextAlignment(.leading)
-                                                    if !entry.authors.isEmpty {
-                                                        Text(entry.authors.joined(separator: "、"))
-                                                            .font(AppTypography.caption())
-                                                            .foregroundStyle(theme.muted)
-                                                    }
-                                                    if let summary = entry.summary, !summary.isEmpty {
-                                                        Text(summary)
-                                                            .font(AppTypography.listSummary())
-                                                            .foregroundStyle(theme.muted)
-                                                            .lineLimit(2)
-                                                    }
-                                                }
-                                                Spacer(minLength: 0)
-                                            }
-                                            .padding(12)
-                                            .background(theme.card, in: RoundedRectangle(cornerRadius: 12))
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                                .padding(.horizontal, AppSpacing.md)
-                            } else {
-                                let cols = max(2, Int((UIScreen.main.bounds.width - 32) / 160))
-                                WaterfallGrid(items: publicationEntries, columns: cols, spacing: 10) { entry in
-                                    OPDSPosterCard(
-                                        entry: entry,
-                                        username: username,
-                                        password: password,
-                                        isDownloading: downloadingID == entry.id,
-                                        downloadProgress: downloadingID == entry.id ? downloadProgress : nil,
-                                        alreadyInLibrary: libraryTitleKeys.contains(Self.normalizeTitle(entry.title)),
-                                        onDownload: { detailEntry = entry }
-                                    )
-                                }
-                                .padding(.horizontal, AppSpacing.md)
-                            }
+                            publicationsBlock
                         }
 
                         if let next = feed?.nextURL {
@@ -215,6 +170,14 @@ struct OPDSBrowserView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
+                    useListLayout.toggle()
+                } label: {
+                    Image(systemName: useListLayout ? "square.grid.2x2" : "list.bullet")
+                }
+                .accessibilityLabel(useListLayout ? "网格视图" : "列表视图")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
                     showOnlyNotInLibrary.toggle()
                 } label: {
                     Text(showOnlyNotInLibrary ? "未入库" : "全部")
@@ -224,16 +187,6 @@ struct OPDSBrowserView: View {
             }
         }
         .searchable(text: $searchText, prompt: "搜索本页书名/作者")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    useListLayout.toggle()
-                } label: {
-                    Image(systemName: useListLayout ? "square.grid.2x2" : "list.bullet")
-                }
-                .accessibilityLabel(useListLayout ? "网格视图" : "列表视图")
-            }
-        }
         .sheet(item: $detailEntry) { entry in
             NavigationStack {
                 OPDSEntryDetailView(
@@ -268,6 +221,57 @@ struct OPDSBrowserView: View {
             await load(url: rootURL)
         }
         .onDisappear { /* O3: 不取消队列下载 */ }
+    }
+
+
+    @ViewBuilder
+    private var publicationsBlock: some View {
+        if useListLayout {
+            LazyVStack(spacing: 8) {
+                ForEach(publicationEntries) { entry in
+                    Button { detailEntry = entry } label: {
+                        HStack(alignment: .top, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(entry.title)
+                                    .font(AppTypography.listTitle())
+                                    .foregroundStyle(theme.text)
+                                    .multilineTextAlignment(.leading)
+                                if !entry.authors.isEmpty {
+                                    Text(entry.authors.joined(separator: "、"))
+                                        .font(AppTypography.caption())
+                                        .foregroundStyle(theme.muted)
+                                }
+                                if let summary = entry.summary, !summary.isEmpty {
+                                    Text(summary)
+                                        .font(AppTypography.listSummary())
+                                        .foregroundStyle(theme.muted)
+                                        .lineLimit(2)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(12)
+                        .background(theme.card, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, AppSpacing.md)
+        } else {
+            let cols = max(2, Int((UIScreen.main.bounds.width - 32) / 160))
+            WaterfallGrid(items: publicationEntries, columns: cols, spacing: 10) { entry in
+                OPDSPosterCard(
+                    entry: entry,
+                    username: username,
+                    password: password,
+                    isDownloading: downloadingID == entry.id,
+                    downloadProgress: downloadingID == entry.id ? downloadProgress : nil,
+                    alreadyInLibrary: libraryTitleKeys.contains(Self.normalizeTitle(entry.title)),
+                    onDownload: { detailEntry = entry }
+                )
+            }
+            .padding(.horizontal, AppSpacing.md)
+        }
     }
 
     private func load(url: String, append: Bool = false) async {
