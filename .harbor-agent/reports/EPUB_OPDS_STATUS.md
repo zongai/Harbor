@@ -28,3 +28,9 @@ https://github.com/zongai/Harbor/actions/runs/52152093073
 - 默认引擎切换
 - 正式 ContentService 抽正文 → BookTranslationService / TTS
 - iCloud 跨设备同步进度与标注
+
+## 后续增量 (E3/E5 原型)
+- 进度条改为可拖动 Slider（基于 last Locator 改写 totalProgression）
+- 提取文本「系统 TTS」朗读预览（AVSpeechSynthesizer，非正式 Edge TTS 迁移）
+- 默认引擎仍为 legacy；正式 TTS/翻译迁移仍待 K2
+

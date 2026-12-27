@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 import ReadiumShared
 import ReadiumStreamer
 import ReadiumNavigator
@@ -31,6 +32,8 @@ struct ReadiumPrototypeView: View {
     @State private var isExtracting: Bool = false
     @State private var isTranslatingPreview: Bool = false
     @State private var translationPreview: String = ""
+    @State private var isSpeakingPreview: Bool = false
+    @State private var speechSynthesizer = AVSpeechSynthesizer()
     @State private var goToLink: ReadiumShared.Link?
     @State private var goToLocator: Locator?
     @State private var lastLocatorJSON: String = ""
@@ -104,10 +107,24 @@ struct ReadiumPrototypeView: View {
                     )
 
                     if showChrome {
-                        ProgressView(value: progressFraction)
-                            .padding(.horizontal, 12)
-                            .padding(.bottom, 4)
-                            .background(theme.card.opacity(0.85))
+                        VStack(spacing: 2) {
+                            Slider(
+                                value: $progressFraction,
+                                in: 0...1,
+                                onEditingChanged: { editing in
+                                    if !editing {
+                                        seekToProgress(progressFraction)
+                                    }
+                                }
+                            )
+                            .accessibilityLabel("全书进度")
+                            Text("\(Int(progressFraction * 100))%")
+                                .font(AppTypography.caption())
+                                .foregroundStyle(theme.muted)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 6)
+                        .background(theme.card.opacity(0.9))
                     }
                 }
             } else {
@@ -511,6 +528,12 @@ struct ReadiumPrototypeView: View {
                     }
                 }
                 .disabled(extractPreview.isEmpty || isTranslatingPreview)
+                Button {
+                    speakExtractPreview()
+                } label: {
+                    Text(isSpeakingPreview ? "停止朗读预览" : "朗读提取预览（系统 TTS）")
+                }
+                .disabled(extractPreview.isEmpty)
                 if !translationPreview.isEmpty {
                     Text(translationPreview)
                         .font(AppTypography.caption())
@@ -587,6 +610,48 @@ struct ReadiumPrototypeView: View {
         } else {
             bookmarkHint = "书签 Locator 无法解析"
             showBookmarks = false
+        }
+    }
+
+
+    private func seekToProgress(_ fraction: Double) {
+        let clamped = min(1, max(0, fraction))
+        guard !lastLocatorJSON.isEmpty,
+              let data = lastLocatorJSON.data(using: .utf8),
+              var obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            bookmarkHint = "尚无位置信息，无法拖动跳转"
+            return
+        }
+        var locations = obj["locations"] as? [String: Any] ?? [:]
+        locations["totalProgression"] = clamped
+        locations["progression"] = clamped
+        obj["locations"] = locations
+        guard let out = try? JSONSerialization.data(withJSONObject: obj),
+              let str = String(data: out, encoding: .utf8),
+              let loc = Self.locator(from: str) else {
+            bookmarkHint = "进度 Locator 构造失败"
+            return
+        }
+        goToLocator = loc
+        progressFraction = clamped
+    }
+
+    private func speakExtractPreview() {
+        if speechSynthesizer.isSpeaking {
+            speechSynthesizer.stopSpeaking(at: .immediate)
+            isSpeakingPreview = false
+            return
+        }
+        let sample = String(extractPreview.prefix(1200)).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sample.isEmpty else { return }
+        let u = AVSpeechUtterance(string: sample)
+        u.rate = AVSpeechUtteranceDefaultSpeechRate
+        isSpeakingPreview = true
+        speechSynthesizer.speak(u)
+        // Best-effort: clear flag after a delay; full delegate wiring is out of scope for prototype.
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 60_000_000_000)
+            isSpeakingPreview = false
         }
     }
 
