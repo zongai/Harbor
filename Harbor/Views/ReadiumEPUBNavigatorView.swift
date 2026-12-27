@@ -69,6 +69,13 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
             onLocationChange?(locator)
         }
 
+        /// NavigatorDelegate 无默认实现，必须提供。
+        func navigator(_ navigator: Navigator, presentError error: NavigatorError) {
+            #if DEBUG
+            print("Readium navigator error: \(error)")
+            #endif
+        }
+
         func navigator(_ navigator: EPUBNavigatorViewController, setupUserScripts userContentController: WKUserContentController) {
             // CSP：禁止远程脚本；与 EPUBRemoteRequestBlocker 互补
             let csp = EPUBHTMLSanitizer.contentSecurityPolicyScript
