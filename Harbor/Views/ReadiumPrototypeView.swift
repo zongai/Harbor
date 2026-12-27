@@ -1,8 +1,9 @@
 import SwiftUI
 import ReadiumShared
 import ReadiumStreamer
+import ReadiumNavigator
 
-/// E1 调试入口：用 Readium 打开本地 EPUB，展示元数据与目录（非正式阅读器）
+/// E1 调试入口：打开本地 EPUB，展示元数据 / 目录，并嵌入 Readium 导航器（非正式阅读器）
 struct ReadiumPrototypeView: View {
     let book: Book
     @Environment(\.theme) private var theme
@@ -13,8 +14,73 @@ struct ReadiumPrototypeView: View {
     @State private var authors: String = ""
     @State private var tocLines: [String] = []
     @State private var linkCount: Int = 0
+    @State private var publication: Publication?
+    @State private var scrollEnabled: Bool = false
+    @State private var fontSize: Double = 1.0
+    @State private var locationSummary: String = ""
+    @State private var showReader: Bool = true
 
     var body: some View {
+        VStack(spacing: 0) {
+            if showReader, let publication {
+                controlsBar
+                ReadiumEPUBNavigatorView(
+                    publication: publication,
+                    scrollEnabled: scrollEnabled,
+                    fontSize: fontSize,
+                    initialLocator: nil,
+                    onLocationChange: { locator in
+                        locationSummary = Self.describe(locator)
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                metaList
+            }
+        }
+        .navigationTitle("Readium 原型")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if publication != nil {
+                    Button(showReader ? "元数据" : "阅读") {
+                        showReader.toggle()
+                    }
+                }
+            }
+        }
+        .task { await open() }
+    }
+
+    private var controlsBar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Toggle("滚动", isOn: $scrollEnabled)
+                    .labelsHidden()
+                Text(scrollEnabled ? "连续滚动" : "分页")
+                    .font(AppTypography.caption())
+                Spacer()
+                Text("字号")
+                    .font(AppTypography.caption())
+                Slider(value: $fontSize, in: 0.7 ... 1.8, step: 0.1)
+                    .frame(maxWidth: 140)
+                Text(String(format: "%.1f", fontSize))
+                    .font(AppTypography.caption())
+                    .foregroundStyle(theme.muted)
+            }
+            if !locationSummary.isEmpty {
+                Text(locationSummary)
+                    .font(AppTypography.caption())
+                    .foregroundStyle(theme.muted)
+                    .lineLimit(2)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(theme.card.opacity(0.95))
+    }
+
+    private var metaList: some View {
         List {
             Section("状态") {
                 Text(status)
@@ -41,9 +107,6 @@ struct ReadiumPrototypeView: View {
                 }
             }
         }
-        .navigationTitle("Readium 原型")
-        .navigationBarTitleDisplayMode(.inline)
-        .task { await open() }
     }
 
     private func open() async {
@@ -58,9 +121,9 @@ struct ReadiumPrototypeView: View {
             title = pub.metadata.title ?? book.title
             authors = pub.metadata.authors.map(\.name).joined(separator: "、")
             linkCount = pub.readingOrder.count
-            // Readium 3.11: tableOfContents 为异步 () async -> ReadResult<[Link]>
             let toc = try await pub.tableOfContents().get()
             tocLines = flattenTOC(toc, depth: 0)
+            publication = pub
             status = "已打开（Readium \(ReadiumLinkage.toolkitVersionHint)）"
         } catch {
             status = "打开失败：\(error.localizedDescription)"
@@ -84,5 +147,18 @@ struct ReadiumPrototypeView: View {
             }
         }
         return out
+    }
+
+    private static func describe(_ locator: Locator) -> String {
+        let href = locator.href.string
+        let progress: String
+        if let total = locator.locations.totalProgression {
+            progress = String(format: "%.1f%%", total * 100)
+        } else if let p = locator.locations.progression {
+            progress = String(format: "章内 %.1f%%", p * 100)
+        } else {
+            progress = "—"
+        }
+        return "位置 \(href) · \(progress)"
     }
 }

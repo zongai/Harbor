@@ -20,32 +20,28 @@ enum EPUBRemoteRequestBlocker {
         return String(data: data, encoding: .utf8) ?? "[]"
     }
 
-    static func install(into configuration: WKWebViewConfiguration) async {
-        guard let store = WKContentRuleListStore.default() else {
-            #if DEBUG
-            print("EPUBRemoteRequestBlocker: WKContentRuleListStore.default() is nil")
-            #endif
-            return
-        }
+    static func makeContentRuleList() async -> WKContentRuleList? {
+        guard let store = WKContentRuleListStore.default() else { return nil }
         do {
-            let list: WKContentRuleList
             if let existing = try await store.contentRuleList(forIdentifier: listIdentifier) {
-                list = existing
-            } else if let compiled = try await store.compileContentRuleList(
+                return existing
+            }
+            return try await store.compileContentRuleList(
                 forIdentifier: listIdentifier,
                 encodedContentRuleList: ruleListJSON
-            ) {
-                list = compiled
-            } else {
-                return
-            }
-            await MainActor.run {
-                configuration.userContentController.add(list)
-            }
+            )
         } catch {
             #if DEBUG
-            print("EPUBRemoteRequestBlocker install failed: \(error)")
+            print("EPUBRemoteRequestBlocker compile failed: \(error)")
             #endif
+            return nil
+        }
+    }
+
+    static func install(into configuration: WKWebViewConfiguration) async {
+        guard let list = await makeContentRuleList() else { return }
+        await MainActor.run {
+            configuration.userContentController.add(list)
         }
     }
 }

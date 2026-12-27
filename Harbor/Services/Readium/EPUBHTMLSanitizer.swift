@@ -56,4 +56,21 @@ enum EPUBHTMLSanitizer {
     static var strictContentSecurityPolicy: String {
         "default-src 'none'; img-src file: data: blob:; style-src file: data: 'unsafe-inline'; font-src file: data:; media-src file: data:; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     }
+
+    /// 在文档开始注入 meta CSP（WKUserScript 用）
+    static var contentSecurityPolicyScript: String {
+        let policy = strictContentSecurityPolicy.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "'", with: "\\'")
+        return """
+        (function(){
+          try {
+            var m = document.createElement('meta');
+            m.httpEquiv = 'Content-Security-Policy';
+            m.content = '\(policy)';
+            var h = document.head || document.documentElement;
+            if (h) { h.insertBefore(m, h.firstChild); }
+          } catch (e) {}
+        })();
+        """
+    }
 }
