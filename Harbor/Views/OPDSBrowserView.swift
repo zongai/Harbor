@@ -197,14 +197,18 @@ struct OPDSBrowserView: View {
             Task {
                 do {
                     statusMessage = "正在导入书架…"
-                    _ = try await library.importEPUB(from: file)
+                    let book = try await library.importEPUB(from: file)
                     try? FileManager.default.removeItem(at: file)
-                    statusMessage = "已加入书架：\(title)"
+                    libraryTitleKeys.insert(Self.normalizeTitle(book.title))
+                    libraryTitleKeys.insert(Self.normalizeTitle(title))
+                    statusMessage = "已加入书架：\(book.title)"
+                    NotificationCenter.default.post(name: .harborBookDataDidImport, object: nil)
                 } catch {
-                    statusMessage = error.localizedDescription
+                    statusMessage = "导入失败：\(error.localizedDescription)"
                 }
             }
         }
+
         .task {
             OPDSDownloadQueue.shared.username = username
             OPDSDownloadQueue.shared.password = password
