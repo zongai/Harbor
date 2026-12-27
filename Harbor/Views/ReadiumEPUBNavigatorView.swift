@@ -19,6 +19,8 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
     var onExternalURL: ((URL) -> Void)?
     /// E3：脚注内容展示。
     var onNote: ((String, String) -> Void)?
+    /// E4：高亮 Decoration（每次全量 apply）
+    var highlightsToApply: [BookHighlight] = []
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
@@ -61,6 +63,7 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
             scroll: scrollEnabled
         )
         uiViewController.submitPreferences(preferences)
+        context.coordinator.applyHighlights(highlightsToApply, on: uiViewController)
 
         if let link = goToLink {
             Task { @MainActor in
@@ -81,6 +84,8 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
         var onLocationChange: ((Locator) -> Void)?
         var onExternalURL: ((URL) -> Void)?
         var onNote: ((String, String) -> Void)?
+    /// E4：高亮 Decoration（每次全量 apply）
+    var highlightsToApply: [BookHighlight] = []
         weak var navigator: EPUBNavigatorViewController?
         private var contentRuleList: WKContentRuleList?
 
@@ -122,6 +127,33 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
         ) -> Bool {
             onNote?(content, referrer ?? link.title ?? "脚注")
             return false
+        }
+
+        func applyHighlights(_ highlights: [BookHighlight], on navigator: EPUBNavigatorViewController) {
+            var decorations: [Decoration] = []
+            for h in highlights {
+                let locator: Locator?
+                if let loc = try? Locator(json: JSONValue(jsonString: h.locatorJSON), warnings: nil) {
+                    locator = loc
+                } else {
+                    locator = try? Locator(legacyJSONString: h.locatorJSON)
+                }
+                guard let locator else { continue }
+                let tint: UIColor = {
+                    switch h.tintName {
+                    case "green": return .systemGreen
+                    case "blue": return .systemBlue
+                    case "pink": return .systemPink
+                    default: return .systemYellow
+                    }
+                }()
+                decorations.append(Decoration(
+                    id: h.id.uuidString,
+                    locator: locator,
+                    style: .highlight(tint: tint)
+                ))
+            }
+            navigator.apply(decorations: decorations, in: "highlights")
         }
 
         func navigator(_ navigator: EPUBNavigatorViewController, setupUserScripts userContentController: WKUserContentController) {

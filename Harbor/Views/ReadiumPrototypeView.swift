@@ -36,6 +36,7 @@ struct ReadiumPrototypeView: View {
     @State private var pendingExternalURL: URL?
     @State private var footnoteContent: String?
     @State private var footnoteTitle: String = "脚注"
+    @State private var highlights: [BookHighlight] = []
 
     struct TOCItem: Identifiable {
         let id = UUID()
@@ -72,7 +73,8 @@ struct ReadiumPrototypeView: View {
                         onNote: { content, title in
                             footnoteTitle = title
                             footnoteContent = content
-                        }
+                        },
+                        highlightsToApply: highlights
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
@@ -145,7 +147,8 @@ struct ReadiumPrototypeView: View {
                 if publication != nil, !lastLocatorJSON.isEmpty {
                     Button {
                         _ = BookHighlightStore.add(bookID: book.id, locatorJSON: lastLocatorJSON)
-                        bookmarkHint = "已记录高亮位置（共 \(BookHighlightStore.load(bookID: book.id).count)）"
+                        highlights = BookHighlightStore.load(bookID: book.id)
+                        bookmarkHint = "已记录高亮（共 \(highlights.count)）"
                     } label: {
                         Image(systemName: "highlighter")
                     }
@@ -429,6 +432,7 @@ struct ReadiumPrototypeView: View {
             tocItems = flattenTOC(toc, depth: 0)
             initialLocator = ReadiumLocatorStore.load(bookID: book.id)
             bookmarks = BookBookmarkStore.load(bookID: book.id)
+            highlights = BookHighlightStore.load(bookID: book.id)
             publication = pub
             let restored = initialLocator != nil ? "；已恢复 Locator" : ""
             status = "已打开（Readium \(ReadiumLinkage.toolkitVersionHint)）\(restored)"

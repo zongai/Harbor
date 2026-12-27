@@ -25,6 +25,8 @@ struct OPDSBrowserView: View {
     @State private var useListLayout: Bool = false
     @State private var detailEntry: OPDSEntry?
     @State private var loadMoreError: String?
+    @State private var isSelecting: Bool = false
+    @State private var selectedIDs: Set<String> = []
 
     private var navigationEntries: [OPDSEntry] {
         (feed?.entries ?? []).filter(\.isNavigation)
@@ -170,6 +172,23 @@ struct OPDSBrowserView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
+                    isSelecting.toggle()
+                    if !isSelecting { selectedIDs.removeAll() }
+                } label: {
+                    Text(isSelecting ? "完成" : "选择")
+                        .font(AppTypography.caption())
+                }
+            }
+            if isSelecting {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("下载(\(selectedIDs.count))") {
+                        batchDownloadSelected()
+                    }
+                    .disabled(selectedIDs.isEmpty)
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
                     useListLayout.toggle()
                 } label: {
                     Image(systemName: useListLayout ? "square.grid.2x2" : "list.bullet")
@@ -229,8 +248,22 @@ struct OPDSBrowserView: View {
         if useListLayout {
             LazyVStack(spacing: 8) {
                 ForEach(publicationEntries) { entry in
-                    Button { detailEntry = entry } label: {
+                    Button {
+                        if isSelecting {
+                            if selectedIDs.contains(entry.id) {
+                                selectedIDs.remove(entry.id)
+                            } else if entry.preferredEPUBURL != nil {
+                                selectedIDs.insert(entry.id)
+                            }
+                        } else {
+                            detailEntry = entry
+                        }
+                    } label: {
                         HStack(alignment: .top, spacing: 12) {
+                            if isSelecting {
+                                Image(systemName: selectedIDs.contains(entry.id) ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(selectedIDs.contains(entry.id) ? theme.accent : theme.muted)
+                            }
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(entry.title)
                                     .font(AppTypography.listTitle())
@@ -267,7 +300,17 @@ struct OPDSBrowserView: View {
                     isDownloading: downloadingID == entry.id,
                     downloadProgress: downloadingID == entry.id ? downloadProgress : nil,
                     alreadyInLibrary: libraryTitleKeys.contains(Self.normalizeTitle(entry.title)),
-                    onDownload: { detailEntry = entry }
+                    onDownload: {
+                        if isSelecting {
+                            if selectedIDs.contains(entry.id) {
+                                selectedIDs.remove(entry.id)
+                            } else if entry.preferredEPUBURL != nil {
+                                selectedIDs.insert(entry.id)
+                            }
+                        } else {
+                            detailEntry = entry
+                        }
+                    }
                 )
             }
             .padding(.horizontal, AppSpacing.md)
