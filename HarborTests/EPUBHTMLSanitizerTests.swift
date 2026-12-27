@@ -24,4 +24,18 @@ final class EPUBHTMLSanitizerTests: XCTestCase {
         XCTAssertTrue(csp.contains("script-src 'none'"))
         XCTAssertTrue(csp.contains("default-src 'none'"))
     }
+
+    func testStripsSVGEmbeddedScript() {
+        let html = #"<svg><script>alert(1)</script></svg><p>ok</p>"#
+        let out = EPUBHTMLSanitizer.sanitize(html)
+        XCTAssertFalse(out.lowercased().contains("<script"))
+        XCTAssertTrue(out.contains("ok"))
+    }
+
+    func testRemoteBlockerRuleJSONIsValid() {
+        let data = Data(EPUBRemoteRequestBlocker.ruleListJSON.utf8)
+        let obj = try? JSONSerialization.jsonObject(with: data)
+        XCTAssertNotNil(obj)
+        XCTAssertTrue(EPUBRemoteRequestBlocker.ruleListJSON.contains("https?://"))
+    }
 }

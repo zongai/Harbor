@@ -1,19 +1,50 @@
 import Foundation
+import UIKit
 import ReadiumShared
 import ReadiumStreamer
 import ReadiumNavigator
 
-/// 确认 SPM 产品已链接（exact 3.11.1）。完整打开 EPUB + Navigator 在 E1 原型 UI 中继续。
+/// SPM 链接探测 + 打开本地 EPUB（E1 原型，无正式 UI）
 enum ReadiumLinkage {
     static var toolkitVersionHint: String { "3.11.1" }
 
-    /// 创建 Streamer 侧 HTTP 客户端（占位，验证符号可见）
     static func makeHTTPClient() -> DefaultHTTPClient {
         DefaultHTTPClient()
     }
 
-    /// 创建资源检索器
     static func makeAssetRetriever() -> AssetRetriever {
         AssetRetriever(httpClient: makeHTTPClient())
+    }
+
+    static func makePublicationOpener() -> PublicationOpener {
+        let httpClient = makeHTTPClient()
+        let assetRetriever = AssetRetriever(httpClient: httpClient)
+        return PublicationOpener(
+            parser: DefaultPublicationParser(
+                httpClient: httpClient,
+                assetRetriever: assetRetriever,
+                pdfFactory: DefaultPDFDocumentFactory()
+            ),
+            contentProtections: []
+        )
+    }
+
+    /// 打开本地 EPUB，返回 Publication（供原型验证目录 / 资源）
+    static func openLocalEPUB(at fileURL: URL) async throws -> Publication {
+        guard let absolute = FileURL(url: fileURL) else {
+            throw ReadiumOpenError.invalidURL
+        }
+        let assetRetriever = makeAssetRetriever()
+        let asset = try await assetRetriever.retrieve(url: absolute).get()
+        let opener = makePublicationOpener()
+        return try await opener.open(
+            asset: asset,
+            allowUserInteraction: false,
+            sender: nil as UIViewController?
+        ).get()
+    }
+
+    enum ReadiumOpenError: Error {
+        case invalidURL
     }
 }
