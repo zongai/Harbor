@@ -7,6 +7,7 @@ import ReadiumNavigator
 struct ReadiumPrototypeView: View {
     let book: Book
     @Environment(\.theme) private var theme
+    @Environment(AppStore.self) private var store
 
     @State private var status: String = "正在打开…"
     @State private var title: String = ""
@@ -28,6 +29,8 @@ struct ReadiumPrototypeView: View {
     @State private var showExport: Bool = false
     @State private var extractPreview: String = ""
     @State private var isExtracting: Bool = false
+    @State private var isTranslatingPreview: Bool = false
+    @State private var translationPreview: String = ""
     @State private var goToLink: ReadiumShared.Link?
     @State private var goToLocator: Locator?
     @State private var lastLocatorJSON: String = ""
@@ -497,6 +500,22 @@ struct ReadiumPrototypeView: View {
                 Button("保存阅读状态快照（E6）") {
                     let s = ReadiumStateSync.saveSnapshot(bookID: book.id)
                     bookmarkHint = "已保存快照 \(s.updatedAt.formatted(date: .omitted, time: .standard))"
+                }
+                Button {
+                    Task { await translateExtractPreview() }
+                } label: {
+                    if isTranslatingPreview {
+                        ProgressView()
+                    } else {
+                        Text("翻译提取预览（前 800 字）")
+                    }
+                }
+                .disabled(extractPreview.isEmpty || isTranslatingPreview)
+                if !translationPreview.isEmpty {
+                    Text(translationPreview)
+                        .font(AppTypography.caption())
+                        .foregroundStyle(theme.text)
+                        .lineLimit(12)
                 }
                 Text("默认引擎仍为经典阅读器；E5 翻译/朗读正式迁移需 K2。")
                     .font(AppTypography.caption())
