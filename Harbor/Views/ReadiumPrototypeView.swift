@@ -572,18 +572,21 @@ struct ReadiumPrototypeView: View {
     }
 
     private func extractText() async {
-        guard let publication else { return }
         isExtracting = true
         defer { isExtracting = false }
-        let chunks = await ReadiumContentExtract.extractPlainText(from: publication)
+        var chunks = ReadiumContentExtract.extractFromBookDirectory(bookID: book.id)
+        if chunks.isEmpty, let publication {
+            chunks = await ReadiumContentExtract.extractPlainText(from: publication)
+        }
         let joined = chunks.map { chunk -> String in
             return "[" + chunk.href + "]\n" + chunk.text
         }.joined(separator: "\n\n")
-        extractPreview = String(joined.prefix(2000))
+        extractPreview = String(joined.prefix(2500))
         if extractPreview.isEmpty {
-            extractPreview = "未提取到文本"
+            extractPreview = "未提取到文本（确认已导入并解压 EPUB）"
         }
     }
+
 
     private func open() async {
         let dir = BookLibrary.bookDirectory(id: book.id)
