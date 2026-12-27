@@ -10,6 +10,8 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
     var scrollEnabled: Bool
     var fontSize: Double
     var initialLocator: Locator?
+    /// 目录跳转：非 nil 时 `go(to:)`，消费后由父视图清空。
+    @Binding var goToLink: Link?
     var onLocationChange: ((Locator) -> Void)?
 
     func makeCoordinator() -> Coordinator {
@@ -17,7 +19,7 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
     }
 
     func makeUIViewController(context: Context) -> EPUBNavigatorViewController {
-        var preferences = EPUBPreferences(
+        let preferences = EPUBPreferences(
             fontSize: fontSize,
             publisherStyles: false,
             scroll: scrollEnabled
@@ -35,8 +37,6 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
             context.coordinator.navigator = navigator
             return navigator
         } catch {
-            // 构造失败时返回占位导航器不可行；用空配置再试一次会同样失败。
-            // 上层应在打开 Publication 成功后再嵌入本视图。
             fatalError("EPUBNavigatorViewController init failed: \(error)")
         }
     }
@@ -49,6 +49,13 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
             scroll: scrollEnabled
         )
         uiViewController.submitPreferences(preferences)
+
+        if let link = goToLink {
+            Task { @MainActor in
+                _ = await uiViewController.go(to: link)
+                goToLink = nil
+            }
+        }
     }
 
     @MainActor
@@ -77,7 +84,6 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
         }
 
         func navigator(_ navigator: EPUBNavigatorViewController, setupUserScripts userContentController: WKUserContentController) {
-            // CSP：禁止远程脚本；与 EPUBRemoteRequestBlocker 互补
             let csp = EPUBHTMLSanitizer.contentSecurityPolicyScript
             let userScript = WKUserScript(source: csp, injectionTime: .atDocumentStart, forMainFrameOnly: false)
             userContentController.addUserScript(userScript)

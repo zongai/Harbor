@@ -7,18 +7,26 @@ import ReadiumNavigator
 struct ReadiumPrototypeView: View {
     let book: Book
     @Environment(\.theme) private var theme
-    @Environment(\.dismiss) private var dismiss
 
     @State private var status: String = "正在打开…"
     @State private var title: String = ""
     @State private var authors: String = ""
-    @State private var tocLines: [String] = []
+    @State private var tocItems: [TOCItem] = []
     @State private var linkCount: Int = 0
     @State private var publication: Publication?
     @State private var scrollEnabled: Bool = false
     @State private var fontSize: Double = 1.0
     @State private var locationSummary: String = ""
     @State private var showReader: Bool = true
+    @State private var goToLink: Link?
+    @State private var lastLocatorJSON: String = ""
+
+    struct TOCItem: Identifiable {
+        let id = UUID()
+        let title: String
+        let link: Link
+        let depth: Int
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -29,8 +37,10 @@ struct ReadiumPrototypeView: View {
                     scrollEnabled: scrollEnabled,
                     fontSize: fontSize,
                     initialLocator: nil,
+                    goToLink: $goToLink,
                     onLocationChange: { locator in
                         locationSummary = Self.describe(locator)
+                        lastLocatorJSON = (try? locator.jsonString()) ?? locator.description
                     }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -43,7 +53,7 @@ struct ReadiumPrototypeView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 if publication != nil {
-                    Button(showReader ? "元数据" : "阅读") {
+                    Button(showReader ? "目录" : "阅读") {
                         showReader.toggle()
                     }
                 }
@@ -96,13 +106,24 @@ struct ReadiumPrototypeView: View {
                     Text("阅读顺序资源：\(linkCount)")
                         .font(AppTypography.caption())
                         .foregroundStyle(theme.muted)
+                    if !lastLocatorJSON.isEmpty {
+                        Text("最近 Locator 已捕获（\(lastLocatorJSON.count) 字符）")
+                            .font(AppTypography.caption())
+                            .foregroundStyle(theme.muted)
+                    }
                 }
             }
-            if !tocLines.isEmpty {
-                Section("目录（最多 40 项）") {
-                    ForEach(Array(tocLines.prefix(40).enumerated()), id: \.offset) { _, line in
-                        Text(line)
-                            .font(AppTypography.body())
+            if !tocItems.isEmpty {
+                Section("目录（点选跳转）") {
+                    ForEach(tocItems.prefix(60)) { item in
+                        Button {
+                            goToLink = item.link
+                            showReader = true
+                        } label: {
+                            Text(String(repeating: "  ", count: item.depth) + item.title)
+                                .font(AppTypography.body())
+                                .foregroundStyle(theme.text)
+                        }
                     }
                 }
             }
@@ -122,7 +143,7 @@ struct ReadiumPrototypeView: View {
             authors = pub.metadata.authors.map(\.name).joined(separator: "、")
             linkCount = pub.readingOrder.count
             let toc = try await pub.tableOfContents().get()
-            tocLines = flattenTOC(toc, depth: 0)
+            tocItems = flattenTOC(toc, depth: 0)
             publication = pub
             status = "已打开（Readium \(ReadiumLinkage.toolkitVersionHint)）"
         } catch {
@@ -130,9 +151,8 @@ struct ReadiumPrototypeView: View {
         }
     }
 
-    private func flattenTOC(_ links: [ReadiumShared.Link], depth: Int) -> [String] {
-        var out: [String] = []
-        let pad = String(repeating: "  ", count: depth)
+    private func flattenTOC(_ links: [ReadiumShared.Link], depth: Int) -> [TOCItem] {
+        var out: [TOCItem] = []
         for link in links {
             let name = link.title?.trimmingCharacters(in: .whitespacesAndNewlines)
             let label: String
@@ -141,7 +161,7 @@ struct ReadiumPrototypeView: View {
             } else {
                 label = link.url().string
             }
-            out.append(pad + label)
+            out.append(TOCItem(title: label, link: link, depth: depth))
             if !link.children.isEmpty {
                 out.append(contentsOf: flattenTOC(link.children, depth: depth + 1))
             }
@@ -162,3 +182,4 @@ struct ReadiumPrototypeView: View {
         return "位置 \(href) · \(progress)"
     }
 }
+
