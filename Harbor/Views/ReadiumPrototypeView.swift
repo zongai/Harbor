@@ -26,6 +26,8 @@ struct ReadiumPrototypeView: View {
     @State private var editingNote: String = ""
     @State private var exportMarkdownText: String = ""
     @State private var showExport: Bool = false
+    @State private var extractPreview: String = ""
+    @State private var isExtracting: Bool = false
     @State private var goToLink: ReadiumShared.Link?
     @State private var goToLocator: Locator?
     @State private var lastLocatorJSON: String = ""
@@ -475,6 +477,31 @@ struct ReadiumPrototypeView: View {
                     .font(AppTypography.body())
                     .foregroundStyle(theme.muted)
             }
+            Section("E5 / E6 脚手架") {
+                Button {
+                    Task { await extractText() }
+                } label: {
+                    if isExtracting {
+                        ProgressView()
+                    } else {
+                        Text("提取全书文本预览（E5）")
+                    }
+                }
+                .disabled(publication == nil || isExtracting)
+                if !extractPreview.isEmpty {
+                    Text(extractPreview)
+                        .font(AppTypography.caption())
+                        .foregroundStyle(theme.muted)
+                        .lineLimit(8)
+                }
+                Button("保存阅读状态快照（E6）") {
+                    let s = ReadiumStateSync.saveSnapshot(bookID: book.id)
+                    bookmarkHint = "已保存快照 \(s.updatedAt.formatted(date: .omitted, time: .standard))"
+                }
+                Text("默认引擎仍为经典阅读器；E5 翻译/朗读正式迁移需 K2。")
+                    .font(AppTypography.caption())
+                    .foregroundStyle(theme.muted)
+            }
             if !title.isEmpty {
                 Section("出版物") {
                     Text(title).font(AppTypography.title())
@@ -544,6 +571,23 @@ struct ReadiumPrototypeView: View {
         }
     }
 
+    private func extractText() async {
+        guard let publication else { return }
+        isExtracting = true
+        defer { isExtracting = false }
+        let chunks = await ReadiumContentExtract.extractPlainText(from: publication)
+        let joined = chunks.map { chunk in
+            "[\(chunk.href)]
+\(chunk.text)"
+        }.joined(separator: "
+
+")
+        extractPreview = String(joined.prefix(2000))
+        if extractPreview.isEmpty {
+            extractPreview = "未提取到文本"
+        }
+    }
+
     private func open() async {
         let dir = BookLibrary.bookDirectory(id: book.id)
         let epub = dir.appendingPathComponent("book.epub")
@@ -576,6 +620,7 @@ struct ReadiumPrototypeView: View {
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard !Task.isCancelled else { return }
             ReadiumLocatorStore.save(bookID: bookID, locator: locator)
+            ReadiumStateSync.saveSnapshot(bookID: bookID)
         }
     }
 
