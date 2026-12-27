@@ -17,8 +17,12 @@ struct ReadiumPrototypeView: View {
     @State private var scrollEnabled: Bool = false
     @State private var fontSize: Double = 1.0
     @State private var locationSummary: String = ""
+    @State private var progressFraction: Double = 0
     @State private var showReader: Bool = true
+    @State private var showChrome: Bool = true
+    @State private var showBookmarks: Bool = false
     @State private var goToLink: ReadiumShared.Link?
+    @State private var goToLocator: Locator?
     @State private var lastLocatorJSON: String = ""
     @State private var initialLocator: Locator?
     @State private var saveTask: Task<Void, Never>?
@@ -35,45 +39,120 @@ struct ReadiumPrototypeView: View {
     var body: some View {
         VStack(spacing: 0) {
             if showReader, let publication {
-                controlsBar
-                ReadiumEPUBNavigatorView(
-                    publication: publication,
-                    scrollEnabled: scrollEnabled,
-                    fontSize: fontSize,
-                    initialLocator: initialLocator,
-                    goToLink: $goToLink,
-                    onLocationChange: { locator in
-                        locationSummary = Self.describe(locator)
-                        lastLocatorJSON = (try? locator.jsonString()) ?? locator.description
-                        scheduleSave(locator)
+                if showChrome {
+                    controlsBar
+                }
+                ZStack(alignment: .bottom) {
+                    ReadiumEPUBNavigatorView(
+                        publication: publication,
+                        scrollEnabled: scrollEnabled,
+                        fontSize: fontSize,
+                        initialLocator: initialLocator,
+                        goToLink: $goToLink,
+                        goToLocator: $goToLocator,
+                        onLocationChange: { locator in
+                            locationSummary = Self.describe(locator)
+                            lastLocatorJSON = (try? locator.jsonString()) ?? locator.description
+                            if let total = locator.locations.totalProgression {
+                                progressFraction = min(1, max(0, total))
+                            }
+                            scheduleSave(locator)
+                        }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(
+                        TapGesture().onEnded {
+                            withAnimation(.easeInOut(duration: 0.15)) {
+                                showChrome.toggle()
+                            }
+                        }
+                    )
+
+                    if showChrome {
+                        ProgressView(value: progressFraction)
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 4)
+                            .background(theme.card.opacity(0.85))
                     }
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             } else {
                 metaList
             }
         }
-        .navigationTitle("Readium 原型")
+        .navigationTitle(showChrome || !showReader ? "Readium 原型" : "")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(showChrome || !showReader ? .visible : .hidden, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 if publication != nil {
                     Button(showReader ? "目录" : "阅读") {
                         showReader.toggle()
+                        showChrome = true
                     }
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                if publication != nil {
+                    Button {
+                        bookmarks = BookBookmarkStore.load(bookID: book.id)
+                        showBookmarks = true
+                    } label: {
+                        Image(systemName: "bookmark.fill")
+                    }
+                    .accessibilityLabel("书签列表")
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 if publication != nil, !lastLocatorJSON.isEmpty {
                     Button {
-                        let title = locationSummary.isEmpty ? "书签" : String(locationSummary.prefix(80))
-                        _ = BookBookmarkStore.add(bookID: book.id, title: title, locatorJSON: lastLocatorJSON)
+                        let label = locationSummary.isEmpty ? "书签" : String(locationSummary.prefix(80))
+                        _ = BookBookmarkStore.add(bookID: book.id, title: label, locatorJSON: lastLocatorJSON)
                         bookmarks = BookBookmarkStore.load(bookID: book.id)
                         bookmarkHint = "已保存书签（共 \(bookmarks.count)）"
                     } label: {
                         Image(systemName: "bookmark")
                     }
                     .accessibilityLabel("添加书签")
+                }
+            }
+        }
+        .sheet(isPresented: $showBookmarks) {
+            NavigationStack {
+                List {
+                    if bookmarks.isEmpty {
+                        Text("暂无书签")
+                            .foregroundStyle(theme.muted)
+                    } else {
+                        ForEach(bookmarks) { bm in
+                            Button {
+                                jumpToBookmark(bm)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(bm.title)
+                                        .font(AppTypography.body())
+                                        .foregroundStyle(theme.text)
+                                        .multilineTextAlignment(.leading)
+                                    Text(bm.createdAt.formatted(date: .abbreviated, time: .shortened))
+                                        .font(AppTypography.caption())
+                                        .foregroundStyle(theme.muted)
+                                }
+                            }
+                        }
+                        .onDelete { indexSet in
+                            for i in indexSet {
+                                BookBookmarkStore.remove(bookID: book.id, id: bookmarks[i].id)
+                            }
+                            bookmarks = BookBookmarkStore.load(bookID: book.id)
+                        }
+                    }
+                }
+                .navigationTitle("书签")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭") { showBookmarks = false }
+                    }
                 }
             }
         }
@@ -102,6 +181,9 @@ struct ReadiumPrototypeView: View {
                     .foregroundStyle(theme.muted)
                     .lineLimit(2)
             }
+            Text("轻点正文可显隐工具栏")
+                .font(AppTypography.caption())
+                .foregroundStyle(theme.muted.opacity(0.8))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -139,12 +221,27 @@ struct ReadiumPrototypeView: View {
                     }
                 }
             }
+            if !bookmarks.isEmpty {
+                Section("书签") {
+                    ForEach(bookmarks) { bm in
+                        Button {
+                            jumpToBookmark(bm)
+                        } label: {
+                            Text(bm.title)
+                                .font(AppTypography.body())
+                                .foregroundStyle(theme.text)
+                                .lineLimit(2)
+                        }
+                    }
+                }
+            }
             if !tocItems.isEmpty {
                 Section("目录（点选跳转）") {
                     ForEach(tocItems.prefix(60)) { item in
                         Button {
                             goToLink = item.link
                             showReader = true
+                            showChrome = true
                         } label: {
                             Text(String(repeating: "  ", count: item.depth) + item.title)
                                 .font(AppTypography.body())
@@ -153,6 +250,19 @@ struct ReadiumPrototypeView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func jumpToBookmark(_ bm: BookBookmark) {
+        if let locator = Self.locator(from: bm.locatorJSON) {
+            goToLocator = locator
+            showReader = true
+            showChrome = true
+            showBookmarks = false
+            bookmarkHint = "已跳转到书签"
+        } else {
+            bookmarkHint = "书签 Locator 无法解析"
+            showBookmarks = false
         }
     }
 
@@ -220,5 +330,11 @@ struct ReadiumPrototypeView: View {
         }
         return "位置 \(href) · \(progress)"
     }
-}
 
+    private static func locator(from json: String) -> Locator? {
+        if let locator = try? Locator(json: JSONValue(jsonString: json), warnings: nil) {
+            return locator
+        }
+        return try? Locator(legacyJSONString: json)
+    }
+}

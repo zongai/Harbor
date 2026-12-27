@@ -10,8 +10,10 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
     var scrollEnabled: Bool
     var fontSize: Double
     var initialLocator: Locator?
-    /// 目录跳转：非 nil 时 `go(to:)`，消费后由父视图清空。
+    /// 目录跳转：非 nil 时 `go(to: Link)`，消费后由父视图清空。
     @Binding var goToLink: ReadiumShared.Link?
+    /// 书签 / 恢复：非 nil 时 `go(to: Locator)`，消费后清空。
+    @Binding var goToLocator: Locator?
     var onLocationChange: ((Locator) -> Void)?
 
     func makeCoordinator() -> Coordinator {
@@ -54,6 +56,12 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
             Task { @MainActor in
                 _ = await uiViewController.go(to: link)
                 goToLink = nil
+            }
+        }
+        if let locator = goToLocator {
+            Task { @MainActor in
+                _ = await uiViewController.go(to: locator)
+                goToLocator = nil
             }
         }
     }
