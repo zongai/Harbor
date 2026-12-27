@@ -28,6 +28,14 @@ struct ReadiumPrototypeView: View {
     @State private var saveTask: Task<Void, Never>?
     @State private var bookmarkHint: String = ""
     @State private var bookmarks: [BookBookmark] = []
+    @State private var showSearch: Bool = false
+    @State private var searchQuery: String = ""
+    @State private var searchResults: [Locator] = []
+    @State private var isSearching: Bool = false
+    @State private var searchError: String?
+    @State private var pendingExternalURL: URL?
+    @State private var footnoteContent: String?
+    @State private var footnoteTitle: String = "脚注"
 
     struct TOCItem: Identifiable {
         let id = UUID()
@@ -57,6 +65,13 @@ struct ReadiumPrototypeView: View {
                                 progressFraction = min(1, max(0, total))
                             }
                             scheduleSave(locator)
+                        },
+                        onExternalURL: { url in
+                            pendingExternalURL = url
+                        },
+                        onNote: { content, title in
+                            footnoteTitle = title
+                            footnoteContent = content
                         }
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -90,6 +105,16 @@ struct ReadiumPrototypeView: View {
                         showReader.toggle()
                         showChrome = true
                     }
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                if publication != nil {
+                    Button {
+                        showSearch = true
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                    }
+                    .accessibilityLabel("全文搜索")
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -156,8 +181,119 @@ struct ReadiumPrototypeView: View {
                 }
             }
         }
+        .sheet(isPresented: $showSearch) {
+            NavigationStack {
+                VStack(spacing: 0) {
+                    HStack {
+                        TextField("搜索正文", text: $searchQuery)
+                            .textFieldStyle(.roundedBorder)
+                            .submitLabel(.search)
+                            .onSubmit { Task { await runSearch() } }
+                        Button("搜索") { Task { await runSearch() } }
+                            .disabled(searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSearching)
+                    }
+                    .padding()
+                    if isSearching {
+                        ProgressView("搜索中…")
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if let searchError {
+                        Text(searchError)
+                            .foregroundStyle(.red)
+                            .padding()
+                        Spacer()
+                    } else if searchResults.isEmpty {
+                        Text(searchQuery.isEmpty ? "输入关键词搜索全书" : "无结果")
+                            .foregroundStyle(theme.muted)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        List(Array(searchResults.enumerated()), id: \.offset) { _, loc in
+                            Button {
+                                goToLocator = loc
+                                showSearch = false
+                                showReader = true
+                                showChrome = true
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(Self.snippet(loc))
+                                        .font(AppTypography.body())
+                                        .foregroundStyle(theme.text)
+                                        .multilineTextAlignment(.leading)
+                                    Text(Self.describe(loc))
+                                        .font(AppTypography.caption())
+                                        .foregroundStyle(theme.muted)
+                                }
+                            }
+                        }
+                    }
+                }
+                .navigationTitle("全文搜索")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭") { showSearch = false }
+                    }
+                }
+            }
+        }
+        .alert("打开外部链接？", isPresented: Binding(
+            get: { pendingExternalURL != nil },
+            set: { if !$0 { pendingExternalURL = nil } }
+        )) {
+            Button("取消", role: .cancel) { pendingExternalURL = nil }
+            Button("打开") {
+                if let url = pendingExternalURL {
+                    UIApplication.shared.open(url)
+                }
+                pendingExternalURL = nil
+            }
+        } message: {
+            Text(pendingExternalURL?.absoluteString ?? "")
+        }
+        .sheet(isPresented: Binding(
+            get: { footnoteContent != nil },
+            set: { if !$0 { footnoteContent = nil } }
+        )) {
+            NavigationStack {
+                ScrollView {
+                    Text(Self.stripHTML(footnoteContent ?? ""))
+                        .font(AppTypography.body())
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                }
+                .navigationTitle(footnoteTitle)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭") { footnoteContent = nil }
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
         .task { await open() }
     }
+
+    private func runSearch() async {
+        guard let publication else { return }
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        isSearching = true
+        searchError = nil
+        searchResults = []
+        defer { isSearching = false }
+        do {
+            let iterator = try await publication.search(query: q).get()
+            var collected: [Locator] = []
+            while collected.count < 80 {
+                guard let page = try await iterator.next().get() else { break }
+                collected.append(contentsOf: page.locators)
+            }
+            searchResults = collected
+        } catch {
+            searchError = error.localizedDescription
+        }
+    }
+
 
     private var controlsBar: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -337,4 +473,27 @@ struct ReadiumPrototypeView: View {
         }
         return try? Locator(legacyJSONString: json)
     }
+
+    private static func snippet(_ locator: Locator) -> String {
+        let before = locator.text?.before ?? ""
+        let highlight = locator.text?.highlight ?? ""
+        let after = locator.text?.after ?? ""
+        let s = (before + highlight + after).trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.isEmpty { return locator.href.string }
+        return s
+    }
+
+    private static func stripHTML(_ html: String) -> String {
+        var s = html
+        while let r = s.range(of: #"<[^>]+>"#, options: .regularExpression) {
+            s.removeSubrange(r)
+        }
+        return s
+            .replacingOccurrences(of: "&nbsp;", with: " ")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
 }
