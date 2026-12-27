@@ -11,7 +11,7 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
     var fontSize: Double
     var initialLocator: Locator?
     /// 目录跳转：非 nil 时 `go(to:)`，消费后由父视图清空。
-    @Binding var goToLink: Link?
+    @Binding var goToLink: ReadiumShared.Link?
     var onLocationChange: ((Locator) -> Void)?
 
     func makeCoordinator() -> Coordinator {

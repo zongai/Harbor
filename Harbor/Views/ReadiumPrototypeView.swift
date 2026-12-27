@@ -18,13 +18,13 @@ struct ReadiumPrototypeView: View {
     @State private var fontSize: Double = 1.0
     @State private var locationSummary: String = ""
     @State private var showReader: Bool = true
-    @State private var goToLink: Link?
+    @State private var goToLink: ReadiumShared.Link?
     @State private var lastLocatorJSON: String = ""
 
     struct TOCItem: Identifiable {
         let id = UUID()
         let title: String
-        let link: Link
+        let link: ReadiumShared.Link
         let depth: Int
     }
 
