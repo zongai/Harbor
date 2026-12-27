@@ -19,6 +19,7 @@ struct OPDSBrowserView: View {
     @State private var downloadProgress: Double = 0
     @State private var statusMessage: String?
     @State private var downloadTask: Task<Void, Never>?
+    @State private var loadMoreError: String?
     /// 默认只显示尚未加入本地书架的书（按标题粗匹配）
     @State private var showOnlyNotInLibrary: Bool = true
 
