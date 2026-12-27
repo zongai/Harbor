@@ -21,7 +21,8 @@ final class OPDSDownloadQueue {
 
     private(set) var items: [Item] = []
     private var isRunning = false
-    private var cancelIDs = Set<String>()
+    /// 跨线程查询取消：下载回调可能不在 MainActor
+    private let cancelBox = CancelBox()
 
     var username: String?
     var password: String?
@@ -30,13 +31,13 @@ final class OPDSDownloadQueue {
         if items.contains(where: { $0.id == id && ($0.status == .queued || $0.status == .downloading) }) {
             return
         }
-        cancelIDs.remove(id)
+        cancelBox.remove(id)
         items.append(Item(id: id, title: title, url: url, progress: 0, status: .queued, errorMessage: nil))
         pump()
     }
 
     func cancel(id: String) {
-        cancelIDs.insert(id)
+        cancelBox.insert(id)
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
         if items[idx].status == .queued || items[idx].status == .downloading {
             items[idx].status = .cancelled
@@ -51,7 +52,7 @@ final class OPDSDownloadQueue {
         let item = items[idx]
         let user = username
         let pass = password
-        let cancelIDs = self.cancelIDs
+        let box = cancelBox
         Task {
             do {
                 let file = try await OPDSClient.downloadEPUB(
@@ -66,12 +67,11 @@ final class OPDSDownloadQueue {
                         }
                     },
                     isCancelled: {
-                        // 非 MainActor：用快照 + 后续检查
-                        false
+                        box.contains(item.id)
                     }
                 )
                 await MainActor.run {
-                    if OPDSDownloadQueue.shared.cancelIDs.contains(item.id) {
+                    if box.contains(item.id) {
                         try? FileManager.default.removeItem(at: file)
                         if let i = OPDSDownloadQueue.shared.items.firstIndex(where: { $0.id == item.id }) {
                             OPDSDownloadQueue.shared.items[i].status = .cancelled
@@ -101,6 +101,25 @@ final class OPDSDownloadQueue {
                 }
             }
         }
+    }
+}
+
+/// 线程安全的取消集合
+private final class CancelBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ids = Set<String>()
+
+    func insert(_ id: String) {
+        lock.lock(); ids.insert(id); lock.unlock()
+    }
+
+    func remove(_ id: String) {
+        lock.lock(); ids.remove(id); lock.unlock()
+    }
+
+    func contains(_ id: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return ids.contains(id)
     }
 }
 

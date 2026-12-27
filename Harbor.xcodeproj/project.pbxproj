@@ -52,6 +52,7 @@
 		5C020000000000000000007C /* SummaryPresetCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C010000000000000000007C /* SummaryPresetCoordinator.swift */; };
 		5C0200000000000000000078 /* SettingsIOCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0100000000000000000078 /* SettingsIOCoordinator.swift */; };
 		5C0200000000000000000073 /* SyncMetaStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0100000000000000000073 /* SyncMetaStoreTests.swift */; };
+		5C02000000000000000000B1 /* ReadiumStateSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C01000000000000000000B1 /* ReadiumStateSyncTests.swift */; };
 		5C0200000000000000000074 /* ICloudMergeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0100000000000000000074 /* ICloudMergeTests.swift */; };
 
 		5C0200000000000000000066 /* ArticleStateCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0100000000000000000066 /* ArticleStateCoordinator.swift */; };
@@ -112,6 +113,7 @@
 		5C010000000000000000007C /* SummaryPresetCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Services/SummaryPresetCoordinator.swift"; sourceTree = "<group>"; };
 		5C0100000000000000000078 /* SettingsIOCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Services/SettingsIOCoordinator.swift"; sourceTree = "<group>"; };
 		5C0100000000000000000073 /* SyncMetaStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncMetaStoreTests.swift; sourceTree = "<group>"; };
+		5C01000000000000000000B1 /* ReadiumStateSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReadiumStateSyncTests.swift"; sourceTree = "<group>"; };
 		5C0100000000000000000059 /* ThemeContrastTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeContrastTests.swift; sourceTree = "<group>"; };
 		5C010000000000000000007F /* R01BehaviorRestoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = R01BehaviorRestoreTests.swift; sourceTree = "<group>"; };
 		5C0100000000000000000080 /* R04ReadFlagsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = R04ReadFlagsTests.swift; sourceTree = "<group>"; };
