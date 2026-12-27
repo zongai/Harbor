@@ -21,6 +21,11 @@ struct ReadiumPrototypeView: View {
     @State private var showReader: Bool = true
     @State private var showChrome: Bool = true
     @State private var showBookmarks: Bool = false
+    @State private var showHighlights: Bool = false
+    @State private var editingHighlight: BookHighlight?
+    @State private var editingNote: String = ""
+    @State private var exportMarkdownText: String = ""
+    @State private var showExport: Bool = false
     @State private var goToLink: ReadiumShared.Link?
     @State private var goToLocator: Locator?
     @State private var lastLocatorJSON: String = ""
@@ -162,6 +167,17 @@ struct ReadiumPrototypeView: View {
                     .accessibilityLabel("在当前位置添加高亮记录")
                 }
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                if publication != nil {
+                    Button {
+                        highlights = BookHighlightStore.load(bookID: book.id)
+                        showHighlights = true
+                    } label: {
+                        Image(systemName: "list.bullet.rectangle")
+                    }
+                    .accessibilityLabel("高亮与笔记列表")
+                }
+            }
         }
         .sheet(isPresented: $showBookmarks) {
             NavigationStack {
@@ -202,6 +218,111 @@ struct ReadiumPrototypeView: View {
                 }
             }
         }
+
+        .sheet(isPresented: $showHighlights) {
+            NavigationStack {
+                List {
+                    if highlights.isEmpty {
+                        Text("暂无高亮")
+                            .foregroundStyle(theme.muted)
+                    } else {
+                        ForEach(highlights) { h in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(h.createdAt.formatted(date: .abbreviated, time: .shortened))
+                                    .font(AppTypography.caption())
+                                    .foregroundStyle(theme.muted)
+                                Text(h.note.isEmpty ? "（无笔记，点按编辑）" : h.note)
+                                    .font(AppTypography.body())
+                                    .foregroundStyle(theme.text)
+                                HStack {
+                                    Button("跳转") {
+                                        if let loc = Self.locator(from: h.locatorJSON) {
+                                            goToLocator = loc
+                                            showHighlights = false
+                                            showReader = true
+                                        }
+                                    }
+                                    .font(AppTypography.caption())
+                                    Button("笔记") {
+                                        editingHighlight = h
+                                        editingNote = h.note
+                                    }
+                                    .font(AppTypography.caption())
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                        .onDelete { idx in
+                            for i in idx {
+                                BookHighlightStore.remove(bookID: book.id, id: highlights[i].id)
+                            }
+                            highlights = BookHighlightStore.load(bookID: book.id)
+                        }
+                    }
+                }
+                .navigationTitle("高亮与笔记")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭") { showHighlights = false }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("导出") {
+                            exportMarkdownText = BookHighlightStore.exportMarkdown(
+                                bookID: book.id,
+                                bookTitle: title.isEmpty ? book.title : title
+                            )
+                            showExport = true
+                        }
+                        .disabled(highlights.isEmpty)
+                    }
+                }
+                .sheet(item: $editingHighlight) { h in
+                    NavigationStack {
+                        TextEditor(text: $editingNote)
+                            .padding()
+                            .navigationTitle("编辑笔记")
+                            .navigationBarTitleDisplayMode(.inline)
+                            .toolbar {
+                                ToolbarItem(placement: .cancellationAction) {
+                                    Button("取消") { editingHighlight = nil }
+                                }
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("保存") {
+                                        BookHighlightStore.updateNote(bookID: book.id, id: h.id, note: editingNote)
+                                        highlights = BookHighlightStore.load(bookID: book.id)
+                                        editingHighlight = nil
+                                    }
+                                }
+                            }
+                    }
+                    .presentationDetents([.medium, .large])
+                }
+                .sheet(isPresented: $showExport) {
+                    NavigationStack {
+                        ScrollView {
+                            Text(exportMarkdownText)
+                                .font(.system(.body, design: .monospaced))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding()
+                                .textSelection(.enabled)
+                        }
+                        .navigationTitle("Markdown")
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("关闭") { showExport = false }
+                            }
+                            ToolbarItem(placement: .topBarTrailing) {
+                                ShareLink(item: exportMarkdownText) {
+                                    Image(systemName: "square.and.arrow.up")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         .sheet(isPresented: $showSearch) {
             NavigationStack {
                 VStack(spacing: 0) {
