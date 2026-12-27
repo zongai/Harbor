@@ -136,9 +136,11 @@ enum OPDSClient {
     static func fetchFeed(
         from urlString: String,
         username: String? = nil,
-        password: String? = nil
+        password: String? = nil,
+        catalogRootURL: String? = nil
     ) async throws -> OPDSFeed {
         guard let url = NetworkURLPolicy.validateOPDS(urlString) else { throw OPDSError.badURL }
+        let catalogRoot = catalogRootURL.flatMap { NetworkURLPolicy.validateOPDS($0) } ?? url
         var req = URLRequest(url: url, timeoutInterval: 20)
         req.setValue(
             "application/atom+xml;profile=opds-catalog, application/atom+xml, application/xml, text/xml, */*;q=0.8",
@@ -148,7 +150,7 @@ enum OPDSClient {
             "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 HarborOPDS/1.0",
             forHTTPHeaderField: "User-Agent"
         )
-        applyBasicAuth(to: &req, username: username, password: password)
+        applyBasicAuth(to: &req, username: username, password: password, catalogRoot: catalogRoot)
         let (data, response) = try await LimitedURLSession.data(for: req, limit: ResponseSizeLimit.feedXML, allowPrivateRedirect: true)
         if let http = response as? HTTPURLResponse {
             if http.statusCode == 401 || http.statusCode == 403 {
@@ -174,13 +176,15 @@ enum OPDSClient {
         from urlString: String,
         username: String? = nil,
         password: String? = nil,
+        catalogRootURL: String? = nil,
         progress: (@Sendable (Double) -> Void)? = nil,
         isCancelled: (() -> Bool)? = nil
     ) async throws -> URL {
         guard let url = NetworkURLPolicy.validateOPDS(urlString) else { throw OPDSError.badURL }
+        let catalogRoot = catalogRootURL.flatMap { NetworkURLPolicy.validateOPDS($0) }
         var req = URLRequest(url: url, timeoutInterval: 60)
         req.setValue("application/epub+zip, application/octet-stream, */*;q=0.5", forHTTPHeaderField: "Accept")
-        applyBasicAuth(to: &req, username: username, password: password)
+        applyBasicAuth(to: &req, username: username, password: password, catalogRoot: catalogRoot)
 
         let (bytes, response) = try await session.bytes(for: req)
         if let http = response as? HTTPURLResponse {
@@ -239,14 +243,21 @@ enum OPDSClient {
         return tmp
     }
 
-    private static func applyBasicAuth(to request: inout URLRequest, username: String?, password: String?) {
+        /// 仅当请求 URL 与目录根同源，且 HTTPS 或局域网时发送 Basic 凭据
+    private static func applyBasicAuth(
+        to request: inout URLRequest,
+        username: String?,
+        password: String?,
+        catalogRoot: URL?
+    ) {
         let user = username?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !user.isEmpty else { return }
-        // 仅 HTTPS 或局域网主机发送凭据（F14）
         guard let url = request.url, let host = url.host?.lowercased() else { return }
+        if let root = catalogRoot {
+            guard NetworkURLPolicy.isSameOrigin(url, root) else { return }
+        }
         let scheme = (url.scheme ?? "").lowercased()
-        let isLocal = host == "localhost" || host.hasPrefix("127.") || host.hasPrefix("10.")
-            || host.hasPrefix("192.168.") || host.hasPrefix("172.")
+        let isLocal = NetworkURLPolicy.isPrivateHost(host) || host == "localhost"
         guard scheme == "https" || isLocal else { return }
         let pass = password ?? ""
         let token = Data("\(user):\(pass)".utf8).base64EncodedString()
@@ -259,11 +270,16 @@ enum OPDSClient {
         let feedTitle = firstTag("title", in: xml) ?? baseURL.host ?? "OPDS"
         var nextURL: String?
         var searchURL: String?
-        for link in matchTags("link", in: xmlPrefix(xml, limit: 8000)) {
-            let rel = attr("rel", in: link) ?? ""
+        // 全 feed 扫描 next/search（不限前 8000 字符；大型 Calibre 目录常把 link 放在末尾）
+        for link in matchTags("link", in: xml) {
+            let rel = (attr("rel", in: link) ?? "").lowercased()
             let href = absURL(attr("href", in: link), base: baseURL)
-            if rel.contains("next") { nextURL = href }
-            if rel.contains("search") { searchURL = href }
+            if rel == "next" || rel.hasSuffix("#next") || rel.contains("next") {
+                if nextURL == nil { nextURL = href }
+            }
+            if rel.contains("search") {
+                if searchURL == nil { searchURL = href }
+            }
         }
 
         var entries: [OPDSEntry] = []

@@ -265,4 +265,27 @@ enum NetworkURLPolicy {
         return false
     }
 
+
+    /// 协议、主机、端口均相同（主机大小写不敏感）
+    static func isSameOrigin(_ a: URL, _ b: URL) -> Bool {
+        let sa = (a.scheme ?? "").lowercased()
+        let sb = (b.scheme ?? "").lowercased()
+        guard sa == sb, !sa.isEmpty else { return false }
+        let ha = (a.host ?? "").lowercased()
+        let hb = (b.host ?? "").lowercased()
+        guard ha == hb, !ha.isEmpty else { return false }
+        let pa = a.port ?? defaultPort(for: sa)
+        let pb = b.port ?? defaultPort(for: sb)
+        return pa == pb
+    }
+
+    private static func defaultPort(for scheme: String) -> Int {
+        switch scheme {
+        case "https": return 443
+        case "http": return 80
+        default: return -1
+        }
+    }
+
+
 }

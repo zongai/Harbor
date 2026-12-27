@@ -126,6 +126,7 @@ struct OPDSBrowserView: View {
                             WaterfallGrid(items: publicationEntries, columns: 2, spacing: 10) { entry in
                                 OPDSPosterCard(
                                     entry: entry,
+                                    catalogRootURL: rootURL,
                                     username: username,
                                     password: password,
                                     isDownloading: downloadingID == entry.id,
@@ -138,24 +139,33 @@ struct OPDSBrowserView: View {
                         }
 
                         if let next = feed?.nextURL {
-                            Button {
-                                Task { await load(url: next, append: true) }
-                            } label: {
-                                if isLoading {
-                                    ProgressView()
-                                        .frame(maxWidth: .infinity)
-                                        .padding()
-                                } else {
-                                    Text("加载更多")
-                                        .font(AppTypography.body())
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 12)
+                            VStack(spacing: 8) {
+                                if let loadMoreError {
+                                    Text(loadMoreError)
+                                        .font(AppTypography.caption())
+                                        .foregroundStyle(.red)
+                                        .multilineTextAlignment(.center)
+                                        .padding(.horizontal)
                                 }
+                                Button {
+                                    Task { await load(url: next, append: true) }
+                                } label: {
+                                    if isLoading {
+                                        ProgressView()
+                                            .frame(maxWidth: .infinity)
+                                            .padding()
+                                    } else {
+                                        Text(loadMoreError == nil ? "加载更多" : "重试")
+                                            .font(AppTypography.body())
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 12)
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .disabled(isLoading)
                             }
-                            .buttonStyle(.bordered)
                             .padding(.horizontal, AppSpacing.md)
                             .padding(.bottom, AppSpacing.lg)
-                            .disabled(isLoading)
                         }
                     }
                     .padding(.vertical, AppSpacing.sm)
@@ -177,20 +187,28 @@ struct OPDSBrowserView: View {
             }
         }
         .task { await load(url: rootURL) }
-        .onDisappear { downloadTask?.cancel() }
+        // 离开子目录不取消下载（O0）
     }
 
     private func load(url: String, append: Bool = false) async {
         isLoading = true
-        errorMessage = nil
+        if append {
+            loadMoreError = nil
+        } else {
+            errorMessage = nil
+        }
         do {
             let f = try await OPDSClient.fetchFeed(
                 from: url,
                 username: username,
-                password: password
+                password: password,
+                catalogRootURL: rootURL
             )
             if append, var existing = feed {
-                existing.entries.append(contentsOf: f.entries)
+                // 去重：按 id
+                let existingIDs = Set(existing.entries.map { $0.id })
+                let fresh = f.entries.filter { !existingIDs.contains($0.id) }
+                existing.entries.append(contentsOf: fresh)
                 existing.nextURL = f.nextURL
                 feed = existing
             } else {
@@ -202,7 +220,11 @@ struct OPDSBrowserView: View {
                 }
             }
         } catch {
-            errorMessage = error.localizedDescription
+            if append {
+                loadMoreError = error.localizedDescription
+            } else {
+                errorMessage = error.localizedDescription
+            }
         }
         isLoading = false
     }
@@ -225,6 +247,7 @@ struct OPDSBrowserView: View {
                     from: href,
                     username: username,
                     password: password,
+                    catalogRootURL: rootURL,
                     progress: { p in
                         Task { @MainActor in
                             downloadProgress = p
@@ -278,6 +301,7 @@ private struct WaterfallGrid<Item: Identifiable, Content: View>: View {
 private struct OPDSPosterCard: View {
     @Environment(\.theme) private var theme
     let entry: OPDSEntry
+    var catalogRootURL: String? = nil
     var username: String?
     var password: String?
     var isDownloading: Bool
@@ -291,6 +315,7 @@ private struct OPDSPosterCard: View {
                 ZStack(alignment: .bottom) {
                     OPDSCoverImage(
                         urlString: entry.coverURL,
+                        catalogRootURL: catalogRootURL,
                         username: username,
                         password: password
                     )
@@ -367,6 +392,7 @@ private struct OPDSPosterCard: View {
 private struct OPDSCoverImage: View {
     @Environment(\.theme) private var theme
     let urlString: String?
+    var catalogRootURL: String? = nil
     var username: String?
     var password: String?
 
@@ -416,11 +442,15 @@ private struct OPDSCoverImage: View {
         image = nil
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
-        if let username, !username.isEmpty {
+        if let username, !username.isEmpty,
+               let reqURL = request.url,
+               let root = catalogRootURL.flatMap({ NetworkURLPolicy.validateOPDS($0) }),
+               NetworkURLPolicy.isSameOrigin(reqURL, root) {
             let userPass = "\(username):\(password ?? "")"
             if let data = userPass.data(using: .utf8) {
                 request.setValue("Basic \(data.base64EncodedString())", forHTTPHeaderField: "Authorization")
             }
+        }
         }
         do {
             let (data, response) = try await LimitedURLSession.data(for: request, limit: ResponseSizeLimit.opdsDownload, allowPrivateRedirect: true)
