@@ -22,6 +22,8 @@ struct ReadiumPrototypeView: View {
     @State private var lastLocatorJSON: String = ""
     @State private var initialLocator: Locator?
     @State private var saveTask: Task<Void, Never>?
+    @State private var bookmarkHint: String = ""
+    @State private var bookmarks: [BookBookmark] = []
 
     struct TOCItem: Identifiable {
         let id = UUID()
@@ -59,6 +61,19 @@ struct ReadiumPrototypeView: View {
                     Button(showReader ? "目录" : "阅读") {
                         showReader.toggle()
                     }
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                if publication != nil, !lastLocatorJSON.isEmpty {
+                    Button {
+                        let title = locationSummary.isEmpty ? "书签" : String(locationSummary.prefix(80))
+                        _ = BookBookmarkStore.add(bookID: book.id, title: title, locatorJSON: lastLocatorJSON)
+                        bookmarks = BookBookmarkStore.load(bookID: book.id)
+                        bookmarkHint = "已保存书签（共 \(bookmarks.count)）"
+                    } label: {
+                        Image(systemName: "bookmark")
+                    }
+                    .accessibilityLabel("添加书签")
                 }
             }
         }
@@ -109,6 +124,14 @@ struct ReadiumPrototypeView: View {
                     Text("阅读顺序资源：\(linkCount)")
                         .font(AppTypography.caption())
                         .foregroundStyle(theme.muted)
+                    if !bookmarkHint.isEmpty {
+                        Text(bookmarkHint)
+                            .font(AppTypography.caption())
+                            .foregroundStyle(theme.muted)
+                    }
+                    Text("书签 \(bookmarks.count) 个")
+                        .font(AppTypography.caption())
+                        .foregroundStyle(theme.muted)
                     if !lastLocatorJSON.isEmpty {
                         Text("最近 Locator 已捕获（\(lastLocatorJSON.count) 字符）")
                             .font(AppTypography.caption())
@@ -148,6 +171,7 @@ struct ReadiumPrototypeView: View {
             let toc = try await pub.tableOfContents().get()
             tocItems = flattenTOC(toc, depth: 0)
             initialLocator = ReadiumLocatorStore.load(bookID: book.id)
+            bookmarks = BookBookmarkStore.load(bookID: book.id)
             publication = pub
             let restored = initialLocator != nil ? "；已恢复 Locator" : ""
             status = "已打开（Readium \(ReadiumLinkage.toolkitVersionHint)）\(restored)"

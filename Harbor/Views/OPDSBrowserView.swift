@@ -483,6 +483,11 @@ private struct OPDSCoverImage: View {
             failed = true
             return
         }
+        if let cached = OPDSCoverCache.image(for: urlString) {
+            image = cached
+            failed = false
+            return
+        }
         failed = false
         image = nil
         var request = URLRequest(url: url)
@@ -501,6 +506,7 @@ private struct OPDSCoverImage: View {
             }
             if let ui = UIImage(data: data) {
                 image = ui
+                OPDSCoverCache.store(ui, for: urlString)
             } else {
                 failed = true
             }
