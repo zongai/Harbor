@@ -155,7 +155,9 @@ struct BookReaderView: View {
                         fontSize: store.fontSize,
                         prefersChinese: prefersChineseForDisplay(book),
                         articleTitle: currentChapter?.title ?? "",
-                        contentID: contentViewID
+                        contentID: contentViewID,
+                        epubChapterHref: currentChapter?.href,
+                        epubBookDirectory: BookLibrary.bookDirectory(id: book.id)
                     )
                     .transaction { $0.animation = nil }
                 }
@@ -1231,6 +1233,9 @@ private struct BookReaderBodyContent: View {
     let prefersChinese: Bool
     let articleTitle: String
     let contentID: String
+    /// EPUB 本地图：章节相对路径 + 书籍目录
+    var epubChapterHref: String? = nil
+    var epubBookDirectory: URL? = nil
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -1241,7 +1246,9 @@ private struct BookReaderBodyContent: View {
                 html: displayHTML,
                 fontSize: fontSize,
                 prefersChineseTypography: prefersChinese,
-                articleTitle: articleTitle
+                articleTitle: articleTitle,
+                epubChapterHref: epubChapterHref,
+                epubBookDirectory: epubBookDirectory
             )
             // 仅按章节稳定身份；模式切换走 html/parseKey，避免整树销毁重建
             .id(contentID)

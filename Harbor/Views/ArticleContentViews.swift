@@ -13,6 +13,10 @@ struct ArticleContentView: View {
     var onHighlight: ((String) -> Void)? = nil
     /// 表格横向滑动时置 true，供阅读页屏蔽换篇手势
     var suppressArticleSwipe: Binding<Bool> = .constant(false)
+    /// EPUB：章节 href（相对 extracted），用于解析本地图片
+    var epubChapterHref: String? = nil
+    /// EPUB：书籍目录（含 extracted/）
+    var epubBookDirectory: URL? = nil
     @State private var browserURL: URL?
     @State private var explainQuery: String?
     @State private var explainResult: String?
@@ -29,7 +33,8 @@ struct ArticleContentView: View {
         let head = html.prefix(48)
         let tail = n > 96 ? html.suffix(24) : ""
         let t = articleTitle.prefix(40)
-        return "\(n)-\(head)-\(tail)-\(prefersChineseTypography)-\(t)"
+        let e = epubChapterHref ?? ""
+        return "\(n)-\(head)-\(tail)-\(prefersChineseTypography)-\(t)-\(e)"
     }
 
     private var blockGap: CGFloat {
@@ -173,7 +178,9 @@ struct ArticleContentView: View {
             cachedBlocks = ContentBlockParser.parse(
                 source,
                 prefersChineseTypography: preferCN,
-                articleTitle: title
+                articleTitle: title,
+                epubChapterHref: epubChapterHref,
+                epubBookDirectory: epubBookDirectory
             )
             cachedParseKey = key
             return
@@ -183,7 +190,9 @@ struct ArticleContentView: View {
             let blocks = ContentBlockParser.parse(
                 source,
                 prefersChineseTypography: preferCN,
-                articleTitle: title
+                articleTitle: title,
+                epubChapterHref: epubChapterHref,
+                epubBookDirectory: epubBookDirectory
             )
             await MainActor.run {
                 guard captureKey == parseKey else { return }
@@ -282,7 +291,9 @@ enum ContentBlockParser {
     static func parse(
         _ html: String,
         prefersChineseTypography: Bool = false,
-        articleTitle: String = ""
+        articleTitle: String = "",
+        epubChapterHref: String? = nil,
+        epubBookDirectory: URL? = nil
     ) -> [ContentBlock] {
         var blocks: [ContentBlock] = []
         var working = HTMLUtils.decodePercentEncodings(HTMLUtils.decodeEntities(html))
@@ -446,7 +457,7 @@ enum ContentBlockParser {
             for (mi, match) in matches.enumerated() {
                 guard let fullRange = Range(match.range, in: working) else { continue }
                 let tag = String(working[fullRange])
-                guard var u = resolveImageURL(fromImgTag: tag) else { continue }
+                guard var u = resolveImageURL(fromImgTag: tag, epubChapterHref: epubChapterHref, epubBookDirectory: epubBookDirectory) else { continue }
                 if u.hasPrefix("//") { u = "https:" + u }
                 guard u.count > 8, !isIgnorableImageURL(u) else { continue }
                 keepIndexByMatch[mi] = imageURLs.count
@@ -824,7 +835,11 @@ enum ContentBlockParser {
 
     /// 追踪图、推荐缩略图等，渲染只会留下空白占位
     /// 从 img 标签解析最佳 URL（src / data-* / srcset）
-    private static func resolveImageURL(fromImgTag tag: String) -> String? {
+    private static func resolveImageURL(
+        fromImgTag tag: String,
+        epubChapterHref: String? = nil,
+        epubBookDirectory: URL? = nil
+    ) -> String? {
         func attr(_ name: String) -> String? {
             let pat = name + #"\s*=\s*[\"']([^\"']+)[\"']"#
             guard let re = try? NSRegularExpression(pattern: pat, options: .caseInsensitive) else { return nil }
@@ -899,7 +914,8 @@ enum ContentBlockParser {
             return false
         }()
         // 优先大图字段 / srcset 最大，避免 VC 懒加载占位当主图
-        let candidates = [
+        let allowLocal = epubChapterHref != nil && epubBookDirectory != nil
+        let rawCandidates = [
             attr("data-full-url"),
             attr("data-large_image"),
             attr("data-large-file"),
@@ -912,9 +928,31 @@ enum ContentBlockParser {
             bestFromSrcset(attr("srcset")),
             srcIsPlaceholder ? nil : src,
             src
-        ].compactMap { $0 }.filter { !$0.isEmpty && !$0.hasPrefix("data:") && $0.lowercased().hasPrefix("http") }
-        // 在候选中挑「看起来最大」的一条（带尺寸后缀或 w= / w_ 参数）
-        return candidates.max(by: { a, b in
+        ].compactMap { $0 }.filter { !$0.isEmpty }
+
+        var resolved: [String] = []
+        for c in rawCandidates {
+            let lower = c.lowercased()
+            if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
+                resolved.append(c)
+                continue
+            }
+            if lower.hasPrefix("//") {
+                resolved.append("https:" + c)
+                continue
+            }
+            // EPUB 本地 / data URI
+            guard allowLocal, let href = epubChapterHref, let bookDir = epubBookDirectory else { continue }
+            if lower.hasPrefix("data:image") {
+                resolved.append(c)
+                continue
+            }
+            if let fileURL = EPUBLocalImageResolver.resolve(src: c, chapterHref: href, bookDirectory: bookDir) {
+                resolved.append(fileURL.absoluteString)
+            }
+        }
+        // 在候选中挑「看起来最大」的一条（带尺寸后缀或 w= / w_ 参数）；本地路径分数视为 0
+        return resolved.max(by: { a, b in
             imageURLPreferScore(a) < imageURLPreferScore(b)
         })
     }
@@ -962,7 +1000,9 @@ enum ContentBlockParser {
 
     private static func isIgnorableImageURL(_ url: String) -> Bool {
         let u = url.lowercased()
-        if u.hasPrefix("data:") { return true }
+        // 真实 data:image / 本地 file 保留；仅丢弃无图 data 占位由 resolve 侧处理
+        if u.hasPrefix("data:") { return !u.hasPrefix("data:image") }
+        if u.hasPrefix("file:") { return false }
         if u.contains("fly-images/") { return true }
         if u.contains("1x1") || u.contains("pixel") || u.contains("spacer") { return true }
         if u.contains("doubleclick") || u.contains("googlesyndication") { return true }
@@ -1831,6 +1871,18 @@ struct DownsampledArticleImage: View {
     }
 
     private func fetchImage(_ url: URL, cacheKey: String) async -> UIImage? {
+        let scheme = (url.scheme ?? "").lowercased()
+        // EPUB 本地文件 / data URI：不走网络
+        if scheme == "file" {
+            guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
+            return ImageDownsampling.downsample(data: data, maxPixel: maxPixel)
+                ?? UIImage(data: data)
+        }
+        if scheme == "data" {
+            guard let data = dataURLPayload(url), !data.isEmpty else { return nil }
+            return ImageDownsampling.downsample(data: data, maxPixel: maxPixel)
+                ?? UIImage(data: data)
+        }
         do {
             var request = URLRequest(url: url, timeoutInterval: 25)
             request.setValue("image/avif,image/webp,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
@@ -1875,6 +1927,18 @@ struct DownsampledArticleImage: View {
             return nil
         }
     }
+
+    private func dataURLPayload(_ url: URL) -> Data? {
+        let s = url.absoluteString
+        guard let comma = s.firstIndex(of: ",") else { return nil }
+        let meta = s[..<comma].lowercased()
+        let payload = String(s[s.index(after: comma)...])
+        if meta.contains(";base64") {
+            return Data(base64Encoded: payload)
+        }
+        return payload.removingPercentEncoding.flatMap { Data($0.utf8) }
+    }
+
 }
 
 // MARK: - 全屏看图（双指缩放 + 拖动 + 双击复位）
