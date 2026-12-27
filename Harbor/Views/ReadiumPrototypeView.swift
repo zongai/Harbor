@@ -23,7 +23,7 @@ struct ReadiumPrototypeView: View {
             }
             if !title.isEmpty {
                 Section("出版物") {
-                    Text(title).font(AppTypography.headline())
+                    Text(title).font(AppTypography.title())
                     if !authors.isEmpty {
                         Text(authors).font(AppTypography.caption()).foregroundStyle(theme.muted)
                     }
@@ -58,7 +58,9 @@ struct ReadiumPrototypeView: View {
             title = pub.metadata.title ?? book.title
             authors = pub.metadata.authors.map(\.name).joined(separator: "、")
             linkCount = pub.readingOrder.count
-            tocLines = flattenTOC(pub.tableOfContents, depth: 0)
+            // Readium 3.11: tableOfContents 为异步 () async -> ReadResult<[Link]>
+            let toc = try await pub.tableOfContents().get()
+            tocLines = flattenTOC(toc, depth: 0)
             status = "已打开（Readium \(ReadiumLinkage.toolkitVersionHint)）"
         } catch {
             status = "打开失败：\(error.localizedDescription)"
@@ -70,7 +72,13 @@ struct ReadiumPrototypeView: View {
         let pad = String(repeating: "  ", count: depth)
         for link in links {
             let name = link.title?.trimmingCharacters(in: .whitespacesAndNewlines)
-            out.append(pad + (name?.isEmpty == false ? name! : (link.url().string)))
+            let label: String
+            if let name, !name.isEmpty {
+                label = name
+            } else {
+                label = link.url().string
+            }
+            out.append(pad + label)
             if !link.children.isEmpty {
                 out.append(contentsOf: flattenTOC(link.children, depth: depth + 1))
             }
