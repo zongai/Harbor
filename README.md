@@ -8,6 +8,8 @@
 
 ## 功能
 
+- **EPUB**：经典阅读器 + 可选 **Readium 3.11.1 原型**（设置切换；默认经典）；OPDS 浏览/下载队列/封面缓存
+
 ### 订阅与分组
 - **全库搜索**（订阅页右上角）：300ms 防抖；仅标题 / 摘要，支持原文与译文；取消上一次任务
 - **订阅管理**：添加 RSS / Atom；自动发现常见 feed 路径；源名称可重命名；失败时提示并中止添加
@@ -127,7 +129,7 @@ Harbor/
 | Build（`CFBundleVersion`） | `CURRENT_PROJECT_VERSION`（随发布构建递增） |
 | CI 展示 | `vYYYY.MM.DD.NNN-build{run_number}`（见设置页 / AppVersion） |
 
-正式功能以 **main** 与 GitHub Releases 为准。当前开发分支 `feature/harbor-refactor` 已包含 iCloud 同步加固、网络防护与 IPv6 等修复；最新包见 [Releases](https://github.com/zongai/Harbor/releases)（如 `v2026.12.26.135-build264`）。
+正式功能以 **main** 与 GitHub Releases 为准。当前开发分支 `ai/epub-o1` 已包含 iCloud 同步加固、网络防护与 IPv6 等修复；最新包见 [Releases](https://github.com/zongai/Harbor/releases)（如 `v2026.12.28.136（分支 ai/epub-o1）`）。
 
 最新构建见 [GitHub Releases](https://github.com/zongai/Harbor/releases) 与 [Actions](https://github.com/zongai/Harbor/actions)。
 

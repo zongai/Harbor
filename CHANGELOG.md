@@ -1,5 +1,22 @@
 # Changelog
 
+## [2026.12.28.136] - 2026-12-28
+
+相对 `v2026.12.26.135-build264` / 构建号 135 → **136**（分支 `ai/epub-o1`）。
+
+### Added
+- **Readium 3.11.1 原型阅读器**（设置可选；默认仍为经典引擎）：分页/连续滚动、字号、目录跳转、Locator 持久化、全文搜索、书签、选区高亮与笔记、Markdown 导出
+- 书内资源 **CSP + 远程请求拦截**；HTML 去 script / 事件属性
+- **OPDS**：同源 Basic 认证、全 feed 解析 next/search、ReadiumOPDS 桥接、详情页、串行下载队列、多选下载、封面内存+磁盘缓存
+- EPUB 本地图片路径解析（E0）；阅读引擎设置 `ReaderEngine`
+
+### Improved
+- 进度可拖动（基于 Locator totalProgression）；提取文本翻译/系统 TTS 预览（非正式迁移）
+
+### Known gaps
+- 默认引擎仍为 legacy；正式翻译/朗读迁 Readium 与 iCloud 标注同步需真机 K1/K2 后继续
+- 脚注弹窗能力有限；高亮 Decoration 依赖选区与当前位置记录
+
 ## [2026.12.26.135] - 2026-12-26
 
 相对：`v1.3-134` / 构建 `v2026.12.26.135-build264`（分支 `feature/harbor-refactor`）
