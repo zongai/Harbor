@@ -475,9 +475,10 @@ struct ReadiumPrototypeView: View {
     }
 
     private static func snippet(_ locator: Locator) -> String {
-        let before = locator.text?.before ?? ""
-        let highlight = locator.text?.highlight ?? ""
-        let after = locator.text?.after ?? ""
+        // Locator.text is non-optional; before/highlight/after are optional Strings.
+        let before = locator.text.before ?? ""
+        let highlight = locator.text.highlight ?? ""
+        let after = locator.text.after ?? ""
         let s = (before + highlight + after).trimmingCharacters(in: .whitespacesAndNewlines)
         if s.isEmpty { return locator.href.string }
         return s
