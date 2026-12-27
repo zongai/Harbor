@@ -158,15 +158,19 @@ enum OPDSClient {
                 throw OPDSError.http(http.statusCode)
             }
         }
-        guard let xml = String(data: data, encoding: .utf8)
-                ?? String(data: data, encoding: .isoLatin1) else {
-            throw OPDSError.parse("无法解码响应")
+        // Prefer Readium OPDS 1/2 parsers; fall back to legacy local parsers.
+        do {
+            return try OPDSReadiumBridge.parse(data: data, url: url, response: response)
+        } catch {
+            guard let xml = String(data: data, encoding: .utf8)
+                    ?? String(data: data, encoding: .isoLatin1) else {
+                throw OPDSError.parse("无法解码响应")
+            }
+            if xml.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") {
+                return try parseOPDS2JSON(data)
+            }
+            return parseAtom(xml, baseURL: url)
         }
-        // OPDS 2 JSON (minimal)
-        if xml.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") {
-            return try parseOPDS2JSON(data)
-        }
-        return parseAtom(xml, baseURL: url)
     }
 
     /// 下载到临时文件，返回本地 URL
