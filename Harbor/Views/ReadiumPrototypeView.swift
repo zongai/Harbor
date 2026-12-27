@@ -141,6 +141,17 @@ struct ReadiumPrototypeView: View {
                     .accessibilityLabel("添加书签")
                 }
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                if publication != nil, !lastLocatorJSON.isEmpty {
+                    Button {
+                        _ = BookHighlightStore.add(bookID: book.id, locatorJSON: lastLocatorJSON)
+                        bookmarkHint = "已记录高亮位置（共 \(BookHighlightStore.load(bookID: book.id).count)）"
+                    } label: {
+                        Image(systemName: "highlighter")
+                    }
+                    .accessibilityLabel("在当前位置添加高亮记录")
+                }
+            }
         }
         .sheet(isPresented: $showBookmarks) {
             NavigationStack {
