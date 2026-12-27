@@ -576,12 +576,9 @@ struct ReadiumPrototypeView: View {
         isExtracting = true
         defer { isExtracting = false }
         let chunks = await ReadiumContentExtract.extractPlainText(from: publication)
-        let joined = chunks.map { chunk in
-            "[\(chunk.href)]
-\(chunk.text)"
-        }.joined(separator: "
-
-")
+        let joined = chunks.map { chunk -> String in
+            return "[" + chunk.href + "]\n" + chunk.text
+        }.joined(separator: "\n\n")
         extractPreview = String(joined.prefix(2000))
         if extractPreview.isEmpty {
             extractPreview = "未提取到文本"
