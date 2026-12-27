@@ -74,7 +74,14 @@ struct ReadiumPrototypeView: View {
                             footnoteTitle = title
                             footnoteContent = content
                         },
-                        highlightsToApply: highlights
+                        highlightsToApply: highlights,
+                        onHighlightFromSelection: { locator in
+                            let json = (try? locator.jsonString()) ?? ""
+                            guard !json.isEmpty else { return }
+                            _ = BookHighlightStore.add(bookID: book.id, locatorJSON: json)
+                            highlights = BookHighlightStore.load(bookID: book.id)
+                            bookmarkHint = "已从选区添加高亮（共 \(highlights.count)）"
+                        }
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())

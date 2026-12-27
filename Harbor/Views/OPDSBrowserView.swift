@@ -27,6 +27,7 @@ struct OPDSBrowserView: View {
     @State private var loadMoreError: String?
     @State private var isSelecting: Bool = false
     @State private var selectedIDs: Set<String> = []
+    @State private var showDownloadQueue: Bool = false
 
     private var navigationEntries: [OPDSEntry] {
         (feed?.entries ?? []).filter(\.isNavigation)
@@ -171,6 +172,11 @@ struct OPDSBrowserView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { browserToolbar }
         .searchable(text: $searchText, prompt: "搜索本页书名/作者")
+        .sheet(isPresented: $showDownloadQueue) {
+            NavigationStack {
+                OPDSDownloadQueueView()
+            }
+        }
         .sheet(item: $detailEntry) { entry in
             NavigationStack {
                 OPDSEntryDetailView(
@@ -244,6 +250,14 @@ struct OPDSBrowserView: View {
                     .font(AppTypography.caption())
             }
             .accessibilityLabel(showOnlyNotInLibrary ? "当前仅显示未入库，点按显示全部" : "当前显示全部，点按仅未入库")
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                showDownloadQueue = true
+            } label: {
+                Image(systemName: "arrow.down.circle")
+            }
+            .accessibilityLabel("下载队列")
         }
     }
 

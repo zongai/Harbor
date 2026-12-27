@@ -5,32 +5,31 @@ import ReadiumShared
 import ReadiumNavigator
 
 /// E1 调试：UIKit `EPUBNavigatorViewController` 的 SwiftUI 包装。
+/// 选区菜单「高亮」经宿主 VC 的 responder chain 接收。
 struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
     let publication: Publication
     var scrollEnabled: Bool
     var fontSize: Double
     var initialLocator: Locator?
-    /// 目录跳转：非 nil 时 `go(to: Link)`，消费后由父视图清空。
     @Binding var goToLink: ReadiumShared.Link?
-    /// 书签 / 搜索结果：非 nil 时 `go(to: Locator)`，消费后清空。
     @Binding var goToLocator: Locator?
     var onLocationChange: ((Locator) -> Void)?
-    /// E3：外链需确认后由宿主打开。
     var onExternalURL: ((URL) -> Void)?
-    /// E3：脚注内容展示。
     var onNote: ((String, String) -> Void)?
-    /// E4：高亮 Decoration（每次全量 apply）
     var highlightsToApply: [BookHighlight] = []
+    /// 选区菜单创建高亮
+    var onHighlightFromSelection: ((Locator) -> Void)?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
             onLocationChange: onLocationChange,
             onExternalURL: onExternalURL,
-            onNote: onNote
+            onNote: onNote,
+            onHighlightFromSelection: onHighlightFromSelection
         )
     }
 
-    func makeUIViewController(context: Context) -> EPUBNavigatorViewController {
+    func makeUIViewController(context: Context) -> ReadiumNavigatorHostController {
         let preferences = EPUBPreferences(
             fontSize: fontSize,
             publisherStyles: false,
@@ -38,6 +37,9 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
         )
         var config = EPUBNavigatorViewController.Configuration()
         config.preferences = preferences
+        config.editingActions = EditingAction.defaultActions + [
+            EditingAction(title: "高亮", action: #selector(ReadiumNavigatorHostController.harborHighlightSelection))
+        ]
 
         do {
             let navigator = try EPUBNavigatorViewController(
@@ -47,35 +49,69 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
             )
             navigator.delegate = context.coordinator
             context.coordinator.navigator = navigator
-            return navigator
+
+            let host = ReadiumNavigatorHostController()
+            host.onHighlight = { [weak coordinator = context.coordinator] in
+                coordinator?.handleHighlightSelection()
+            }
+            host.embed(navigator)
+            return host
         } catch {
             fatalError("EPUBNavigatorViewController init failed: \(error)")
         }
     }
 
-    func updateUIViewController(_ uiViewController: EPUBNavigatorViewController, context: Context) {
+    func updateUIViewController(_ host: ReadiumNavigatorHostController, context: Context) {
         context.coordinator.onLocationChange = onLocationChange
         context.coordinator.onExternalURL = onExternalURL
         context.coordinator.onNote = onNote
+        context.coordinator.onHighlightFromSelection = onHighlightFromSelection
+        host.onHighlight = { [weak coordinator = context.coordinator] in
+            coordinator?.handleHighlightSelection()
+        }
+
+        guard let navigator = context.coordinator.navigator else { return }
         let preferences = EPUBPreferences(
             fontSize: fontSize,
             publisherStyles: false,
             scroll: scrollEnabled
         )
-        uiViewController.submitPreferences(preferences)
-        context.coordinator.applyHighlights(highlightsToApply, on: uiViewController)
+        navigator.submitPreferences(preferences)
+        context.coordinator.applyHighlights(highlightsToApply, on: navigator)
 
         if let link = goToLink {
             Task { @MainActor in
-                _ = await uiViewController.go(to: link)
+                _ = await navigator.go(to: link)
                 goToLink = nil
             }
         }
         if let locator = goToLocator {
             Task { @MainActor in
-                _ = await uiViewController.go(to: locator)
+                _ = await navigator.go(to: locator)
                 goToLocator = nil
             }
+        }
+    }
+
+    /// 承载选区菜单 selector 的宿主控制器（SwiftUI 无 responder chain）
+    final class ReadiumNavigatorHostController: UIViewController {
+        var onHighlight: (() -> Void)?
+
+        func embed(_ child: UIViewController) {
+            addChild(child)
+            child.view.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(child.view)
+            NSLayoutConstraint.activate([
+                child.view.topAnchor.constraint(equalTo: view.topAnchor),
+                child.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+                child.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                child.view.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+            ])
+            child.didMove(toParent: self)
+        }
+
+        @objc func harborHighlightSelection() {
+            onHighlight?()
         }
     }
 
@@ -84,49 +120,30 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
         var onLocationChange: ((Locator) -> Void)?
         var onExternalURL: ((URL) -> Void)?
         var onNote: ((String, String) -> Void)?
-    /// E4：高亮 Decoration（每次全量 apply）
-    var highlightsToApply: [BookHighlight] = []
+        var onHighlightFromSelection: ((Locator) -> Void)?
         weak var navigator: EPUBNavigatorViewController?
         private var contentRuleList: WKContentRuleList?
 
         init(
             onLocationChange: ((Locator) -> Void)?,
             onExternalURL: ((URL) -> Void)?,
-            onNote: ((String, String) -> Void)?
+            onNote: ((String, String) -> Void)?,
+            onHighlightFromSelection: ((Locator) -> Void)?
         ) {
             self.onLocationChange = onLocationChange
             self.onExternalURL = onExternalURL
             self.onNote = onNote
+            self.onHighlightFromSelection = onHighlightFromSelection
             super.init()
             Task { @MainActor in
                 self.contentRuleList = await EPUBRemoteRequestBlocker.makeContentRuleList()
             }
         }
 
-        func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
-            onLocationChange?(locator)
-        }
-
-        func navigator(_ navigator: Navigator, presentError error: NavigatorError) {
-            #if DEBUG
-            print("Readium navigator error: \(error)")
-            #endif
-        }
-
-        /// 拦截默认浏览器打开，交给宿主确认。
-        func navigator(_ navigator: Navigator, presentExternalURL url: URL) {
-            onExternalURL?(url)
-        }
-
-        /// 脚注：展示 content，不跳转。
-        func navigator(
-            _ navigator: Navigator,
-            shouldNavigateToNoteAt link: ReadiumShared.Link,
-            content: String,
-            referrer: String?
-        ) -> Bool {
-            onNote?(content, referrer ?? link.title ?? "脚注")
-            return false
+        func handleHighlightSelection() {
+            guard let navigator, let selection = navigator.currentSelection else { return }
+            onHighlightFromSelection?(selection.locator)
+            navigator.clearSelection()
         }
 
         func applyHighlights(_ highlights: [BookHighlight], on navigator: EPUBNavigatorViewController) {
@@ -154,6 +171,30 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
                 ))
             }
             navigator.apply(decorations: decorations, in: "highlights")
+        }
+
+        func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
+            onLocationChange?(locator)
+        }
+
+        func navigator(_ navigator: Navigator, presentError error: NavigatorError) {
+            #if DEBUG
+            print("Readium navigator error: \(error)")
+            #endif
+        }
+
+        func navigator(_ navigator: Navigator, presentExternalURL url: URL) {
+            onExternalURL?(url)
+        }
+
+        func navigator(
+            _ navigator: Navigator,
+            shouldNavigateToNoteAt link: ReadiumShared.Link,
+            content: String,
+            referrer: String?
+        ) -> Bool {
+            onNote?(content, referrer ?? link.title ?? "脚注")
+            return false
         }
 
         func navigator(_ navigator: EPUBNavigatorViewController, setupUserScripts userContentController: WKUserContentController) {
