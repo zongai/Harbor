@@ -80,6 +80,13 @@ jobs:
           echo "dest=$DEST" >> "$GITHUB_OUTPUT"
           echo "Using destination: $DEST"
 
+      - name: Resolve Swift packages
+        run: |
+          set -o pipefail
+          xcodebuild -resolvePackageDependencies \
+            -project Harbor.xcodeproj \
+            -scheme Harbor
+
       - name: xcodebuild test
         run: |
           set -o pipefail
