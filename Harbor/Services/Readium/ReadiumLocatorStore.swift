@@ -2,9 +2,16 @@ import Foundation
 import ReadiumShared
 
 /// E1：Readium Locator 独立文件存储（不改动旧「章节 + 滚动比例」格式）
+/// 路径与 BookLibrary 约定一致，但不调用 @MainActor 的 BookLibrary。
 enum ReadiumLocatorStore {
+    private static func bookDirectory(id: UUID) -> URL {
+        AppStorageEnvironment.fileRoot
+            .appendingPathComponent("Books", isDirectory: true)
+            .appendingPathComponent(id.uuidString, isDirectory: true)
+    }
+
     private static func fileURL(bookID: UUID) -> URL {
-        BookLibrary.bookDirectory(id: bookID).appendingPathComponent("readium_locator.json")
+        bookDirectory(id: bookID).appendingPathComponent("readium_locator.json")
     }
 
     static func load(bookID: UUID) -> Locator? {
@@ -14,7 +21,6 @@ enum ReadiumLocatorStore {
               !text.isEmpty else {
             return nil
         }
-        // 优先标准 JSON；失败再试 legacy（升级场景）
         if let locator = try? Locator(json: JSONValue(jsonString: text), warnings: nil) {
             return locator
         }
