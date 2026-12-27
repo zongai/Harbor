@@ -21,6 +21,10 @@ struct OPDSBrowserView: View {
     @State private var downloadTask: Task<Void, Never>?
     /// 默认只显示尚未加入本地书架的书（按标题粗匹配）
     @State private var showOnlyNotInLibrary: Bool = true
+    @State private var searchText: String = ""
+    @State private var useListLayout: Bool = false
+    @State private var detailEntry: OPDSEntry?
+    @State private var loadMoreError: String?
 
     private var navigationEntries: [OPDSEntry] {
         (feed?.entries ?? []).filter(\.isNavigation)
@@ -35,9 +39,18 @@ struct OPDSBrowserView: View {
     }
 
     private var publicationEntries: [OPDSEntry] {
-        let all = allPublications
-        guard showOnlyNotInLibrary else { return all }
-        return all.filter { !libraryTitleKeys.contains(Self.normalizeTitle($0.title)) }
+        var all = allPublications
+        if showOnlyNotInLibrary {
+            all = all.filter { !libraryTitleKeys.contains(Self.normalizeTitle($0.title)) }
+        }
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !q.isEmpty {
+            all = all.filter {
+                $0.title.lowercased().contains(q)
+                    || $0.authors.joined(separator: " ").lowercased().contains(q)
+            }
+        }
+        return all
     }
 
     private static func normalizeTitle(_ s: String) -> String {
@@ -123,18 +136,52 @@ struct OPDSBrowserView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.top, 40)
                         } else if !publicationEntries.isEmpty {
-                            WaterfallGrid(items: publicationEntries, columns: 2, spacing: 10) { entry in
-                                OPDSPosterCard(
-                                    entry: entry,
-                                    username: username,
-                                    password: password,
-                                    isDownloading: downloadingID == entry.id,
-                                    downloadProgress: downloadingID == entry.id ? downloadProgress : nil,
-                                    alreadyInLibrary: libraryTitleKeys.contains(Self.normalizeTitle(entry.title)),
-                                    onDownload: { startDownload(entry) }
-                                )
+                            if useListLayout {
+                                LazyVStack(spacing: 8) {
+                                    ForEach(publicationEntries) { entry in
+                                        Button { detailEntry = entry } label: {
+                                            HStack(alignment: .top, spacing: 12) {
+                                                VStack(alignment: .leading, spacing: 4) {
+                                                    Text(entry.title)
+                                                        .font(AppTypography.listTitle())
+                                                        .foregroundStyle(theme.text)
+                                                        .multilineTextAlignment(.leading)
+                                                    if !entry.authors.isEmpty {
+                                                        Text(entry.authors.joined(separator: "、"))
+                                                            .font(AppTypography.caption())
+                                                            .foregroundStyle(theme.muted)
+                                                    }
+                                                    if let summary = entry.summary, !summary.isEmpty {
+                                                        Text(summary)
+                                                            .font(AppTypography.listSummary())
+                                                            .foregroundStyle(theme.muted)
+                                                            .lineLimit(2)
+                                                    }
+                                                }
+                                                Spacer(minLength: 0)
+                                            }
+                                            .padding(12)
+                                            .background(theme.card, in: RoundedRectangle(cornerRadius: 12))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                                .padding(.horizontal, AppSpacing.md)
+                            } else {
+                                let cols = max(2, Int((UIScreen.main.bounds.width - 32) / 160))
+                                WaterfallGrid(items: publicationEntries, columns: cols, spacing: 10) { entry in
+                                    OPDSPosterCard(
+                                        entry: entry,
+                                        username: username,
+                                        password: password,
+                                        isDownloading: downloadingID == entry.id,
+                                        downloadProgress: downloadingID == entry.id ? downloadProgress : nil,
+                                        alreadyInLibrary: libraryTitleKeys.contains(Self.normalizeTitle(entry.title)),
+                                        onDownload: { detailEntry = entry }
+                                    )
+                                }
+                                .padding(.horizontal, AppSpacing.md)
                             }
-                            .padding(.horizontal, AppSpacing.md)
                         }
 
                         if let next = feed?.nextURL {
@@ -176,8 +223,51 @@ struct OPDSBrowserView: View {
                 .accessibilityLabel(showOnlyNotInLibrary ? "当前仅显示未入库，点按显示全部" : "当前显示全部，点按仅未入库")
             }
         }
-        .task { await load(url: rootURL) }
-        .onDisappear { downloadTask?.cancel() }
+        .searchable(text: $searchText, prompt: "搜索本页书名/作者")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    useListLayout.toggle()
+                } label: {
+                    Image(systemName: useListLayout ? "square.grid.2x2" : "list.bullet")
+                }
+                .accessibilityLabel(useListLayout ? "网格视图" : "列表视图")
+            }
+        }
+        .sheet(item: $detailEntry) { entry in
+            NavigationStack {
+                OPDSEntryDetailView(
+                    entry: entry,
+                    username: username,
+                    password: password,
+                    alreadyInLibrary: libraryTitleKeys.contains(Self.normalizeTitle(entry.title)),
+                    onDownload: {
+                        detailEntry = nil
+                        startDownload(entry)
+                    }
+                )
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .opdsDownloadCompleted)) { note in
+            guard let file = note.userInfo?["fileURL"] as? URL,
+                  let title = note.userInfo?["title"] as? String else { return }
+            Task {
+                do {
+                    statusMessage = "正在导入书架…"
+                    _ = try await library.importEPUB(from: file)
+                    try? FileManager.default.removeItem(at: file)
+                    statusMessage = "已加入书架：\(title)"
+                } catch {
+                    statusMessage = error.localizedDescription
+                }
+            }
+        }
+        .task {
+            OPDSDownloadQueue.shared.username = username
+            OPDSDownloadQueue.shared.password = password
+            await load(url: rootURL)
+        }
+        .onDisappear { /* O3: 不取消队列下载 */ }
     }
 
     private func load(url: String, append: Bool = false) async {
@@ -212,38 +302,15 @@ struct OPDSBrowserView: View {
             statusMessage = OPDSError.noEPUB.localizedDescription
             return
         }
-        if library.books.contains(where: { $0.title == entry.title }) {
-            statusMessage = "书架中可能已有「\(entry.title)」，继续将再导入一本"
+        if library.books.contains(where: { Self.normalizeTitle($0.title) == Self.normalizeTitle(entry.title) }) {
+            statusMessage = "书架中可能已有「\(entry.title)」，已加入下载队列"
+        } else {
+            statusMessage = "已加入下载队列：\(entry.title)"
         }
         downloadingID = entry.id
-        downloadProgress = 0
-        statusMessage = "正在下载…"
-        downloadTask?.cancel()
-        downloadTask = Task {
-            do {
-                let file = try await OPDSClient.downloadEPUB(
-                    from: href,
-                    username: username,
-                    password: password,
-                    progress: { p in
-                        Task { @MainActor in
-                            downloadProgress = p
-                        }
-                    },
-                    isCancelled: { Task.isCancelled }
-                )
-                statusMessage = "正在导入书架…"
-                _ = try await library.importEPUB(from: file)
-                try? FileManager.default.removeItem(at: file)
-                statusMessage = "已加入书架：\(entry.title)"
-            } catch is CancellationError {
-                statusMessage = "已取消"
-            } catch {
-                statusMessage = error.localizedDescription
-            }
-            downloadingID = nil
-            downloadProgress = 0
-        }
+        OPDSDownloadQueue.shared.username = username
+        OPDSDownloadQueue.shared.password = password
+        OPDSDownloadQueue.shared.enqueue(id: entry.id, title: entry.title, url: href)
     }
 }
 
@@ -524,5 +591,73 @@ struct AddOPDSCatalogView: View {
             testMessage = error.localizedDescription
         }
         testing = false
+    }
+}
+
+
+// MARK: - Entry detail (O3)
+
+struct OPDSEntryDetailView: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.dismiss) private var dismiss
+
+    let entry: OPDSEntry
+    var username: String?
+    var password: String?
+    var alreadyInLibrary: Bool
+    var onDownload: () -> Void
+
+    var body: some View {
+        List {
+            Section {
+                Text(entry.title)
+                    .font(AppTypography.title())
+                if !entry.authors.isEmpty {
+                    Text(entry.authors.joined(separator: "、"))
+                        .foregroundStyle(theme.muted)
+                }
+                if alreadyInLibrary {
+                    Text("可能已在本地书架")
+                        .font(AppTypography.caption())
+                        .foregroundStyle(theme.muted)
+                }
+            }
+            if let summary = entry.summary, !summary.isEmpty {
+                Section("简介") {
+                    Text(summary)
+                        .font(AppTypography.body())
+                }
+            }
+            Section("获取") {
+                if entry.acquisitionLinks.isEmpty {
+                    Text("无可用下载链接")
+                        .foregroundStyle(theme.muted)
+                } else {
+                    ForEach(Array(entry.acquisitionLinks.enumerated()), id: \.offset) { _, link in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(link.type)
+                                .font(AppTypography.caption())
+                            Text(link.href)
+                                .font(AppTypography.caption())
+                                .foregroundStyle(theme.muted)
+                                .lineLimit(2)
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("书籍详情")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("关闭") { dismiss() }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("下载 EPUB") {
+                    onDownload()
+                }
+                .disabled(entry.preferredEPUBURL == nil)
+            }
+        }
     }
 }

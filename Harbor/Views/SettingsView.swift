@@ -896,13 +896,27 @@ struct ReadingTTSSettingsView: View {
 
 struct BookReadingModeSettingsView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.theme) private var theme
     @State private var readingMode: BookReadingMode = .original
 
     var body: some View {
         @Bindable var settings = store.settings
         Form {
             Section {
-                Picker("默认阅读模式", selection: $readingMode) {
+                
+                Picker("阅读引擎", selection: Binding(
+                    get: { ReaderEngine.current },
+                    set: { ReaderEngine.current = $0 }
+                )) {
+                    ForEach(ReaderEngine.allCases) { engine in
+                        Text(engine.displayName).tag(engine)
+                    }
+                }
+                Text("实验引擎基于 Readium 3.11；翻译与朗读仍以经典阅读器为准。")
+                    .font(AppTypography.caption())
+                    .foregroundStyle(theme.muted)
+
+Picker("默认阅读模式", selection: $readingMode) {
                     ForEach(BookReadingMode.allCases) { mode in
                         Text(mode.title).tag(mode)
                     }

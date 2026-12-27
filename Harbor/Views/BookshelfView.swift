@@ -117,7 +117,12 @@ struct BookshelfView: View {
             .navigationTitle("书籍")
             .navigationBarTitleDisplayMode(.large)
             .navigationDestination(for: UUID.self) { id in
-                BookReaderView(bookID: id)
+                if ReaderEngine.current == .readium,
+                   let book = library.books.first(where: { $0.id == id }) {
+                    ReadiumPrototypeView(book: book)
+                } else {
+                    BookReaderView(bookID: id)
+                }
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
