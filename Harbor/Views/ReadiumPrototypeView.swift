@@ -20,6 +20,8 @@ struct ReadiumPrototypeView: View {
     @State private var showReader: Bool = true
     @State private var goToLink: ReadiumShared.Link?
     @State private var lastLocatorJSON: String = ""
+    @State private var initialLocator: Locator?
+    @State private var saveTask: Task<Void, Never>?
 
     struct TOCItem: Identifiable {
         let id = UUID()
@@ -36,11 +38,12 @@ struct ReadiumPrototypeView: View {
                     publication: publication,
                     scrollEnabled: scrollEnabled,
                     fontSize: fontSize,
-                    initialLocator: nil,
+                    initialLocator: initialLocator,
                     goToLink: $goToLink,
                     onLocationChange: { locator in
                         locationSummary = Self.describe(locator)
                         lastLocatorJSON = (try? locator.jsonString()) ?? locator.description
+                        scheduleSave(locator)
                     }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -144,10 +147,22 @@ struct ReadiumPrototypeView: View {
             linkCount = pub.readingOrder.count
             let toc = try await pub.tableOfContents().get()
             tocItems = flattenTOC(toc, depth: 0)
+            initialLocator = ReadiumLocatorStore.load(bookID: book.id)
             publication = pub
-            status = "已打开（Readium \(ReadiumLinkage.toolkitVersionHint)）"
+            let restored = initialLocator != nil ? "；已恢复 Locator" : ""
+            status = "已打开（Readium \(ReadiumLinkage.toolkitVersionHint)）\(restored)"
         } catch {
             status = "打开失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func scheduleSave(_ locator: Locator) {
+        saveTask?.cancel()
+        let bookID = book.id
+        saveTask = Task {
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled else { return }
+            ReadiumLocatorStore.save(bookID: bookID, locator: locator)
         }
     }
 
