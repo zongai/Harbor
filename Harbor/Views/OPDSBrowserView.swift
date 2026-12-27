@@ -451,7 +451,6 @@ private struct OPDSCoverImage: View {
                 request.setValue("Basic \(data.base64EncodedString())", forHTTPHeaderField: "Authorization")
             }
         }
-        }
         do {
             let (data, response) = try await LimitedURLSession.data(for: request, limit: ResponseSizeLimit.opdsDownload, allowPrivateRedirect: true)
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
