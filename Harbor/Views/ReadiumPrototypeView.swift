@@ -590,6 +590,22 @@ struct ReadiumPrototypeView: View {
         }
     }
 
+    private func translateExtractPreview() async {
+        let sample = String(extractPreview.prefix(800)).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sample.isEmpty else { return }
+        isTranslatingPreview = true
+        defer { isTranslatingPreview = false }
+        do {
+            let result = try await store.translateText(sample)
+            translationPreview = result.trimmingCharacters(in: .whitespacesAndNewlines)
+            if translationPreview.isEmpty {
+                translationPreview = "（翻译结果为空）"
+            }
+        } catch {
+            translationPreview = "翻译失败：" + error.localizedDescription
+        }
+    }
+
     private func extractText() async {
         isExtracting = true
         defer { isExtracting = false }
