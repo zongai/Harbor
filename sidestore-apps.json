@@ -1,7 +1,7 @@
 {
   "apps": [
     {
-      "file": "Harbor-2026.12.26.135-build264.ipa",
+      "file": "Harbor-2026.12.28.136-build265.ipa",
       "bundleIdentifier": "com.example.Harbor",
       "name": "Harbor",
       "developerName": "zongai",
@@ -10,11 +10,11 @@
       "iconURL": "https://raw.githubusercontent.com/zongai/zoo/refs/heads/main/Harbor.png",
       "banner": "https://raw.githubusercontent.com/zongai/zoo/refs/heads/main/banner.png",
       "tintColor": "3478F6",
-      "version": "2026.12.26.135",
-      "versionDate": "2026-12-26",
-      "versionDescription": "v2026.12.26.135 (build 264)：iCloud 墓碑/设置 LWW、已读性能与容量、网络防护与 IPv6、ZIP inflate 加固。",
+      "version": "2026.12.28.136",
+      "versionDate": "2026-12-28",
+      "versionDescription": "v2026.12.28.136 (build 265)：Readium 3.11.1 可选原型（书签/搜索/高亮）、OPDS 同源认证与下载队列、EPUB 本地图。默认引擎仍为经典。",
       "minOSVersion": "17.0",
-      "size": 6625566
+      "size": 14709035
     }
   ]
 }
