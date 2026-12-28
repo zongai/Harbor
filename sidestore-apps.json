@@ -17,7 +17,7 @@
       "size": 6625566
     },
     {
-      "file": "Harbor-2026.12.28.138-build271.ipa",
+      "file": "Harbor-2026.12.28.139-build275.ipa",
       "bundleIdentifier": "com.example.Harbor",
       "name": "HarborB",
       "developerName": "zongai",
@@ -26,7 +26,7 @@
       "iconURL": "https://raw.githubusercontent.com/zongai/zoo/refs/heads/main/Harbor.png",
       "banner": "https://raw.githubusercontent.com/zongai/zoo/refs/heads/main/banner.png",
       "tintColor": "3478F6",
-      "version": "2026.12.28.138",
+      "version": "2026.12.28.139",
       "versionDate": "2026-12-28",
       "versionDescription": "v2026.12.28.137 (build 265)：Readium 3.11.1 可选原型（书签/搜索/高亮）、OPDS 同源认证与下载队列、EPUB 本地图。默认引擎仍为经典。",
       "minOSVersion": "17.0",
