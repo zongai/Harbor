@@ -1,7 +1,7 @@
 {
   "apps": [
     {
-      "file": "Harbor-2026.12.28.139-build275.ipa",
+      "file": "Harbor-2026.12.28.140-build276.ipa",
       "bundleIdentifier": "com.example.Harbor",
       "name": "Harbor",
       "developerName": "zongai",
@@ -10,11 +10,11 @@
       "iconURL": "https://raw.githubusercontent.com/zongai/zoo/refs/heads/main/Harbor.png",
       "banner": "https://raw.githubusercontent.com/zongai/zoo/refs/heads/main/banner.png",
       "tintColor": "3478F6",
-      "version": "2026.12.28.139",
+      "version": "2026.12.28.140",
       "versionDate": "2026-12-28",
-      "versionDescription": "v2026.12.28.139 (build 275)：Readium 搜索回退、工具栏浮动恢复、章节翻译、书架去重、高亮/朗读修复。",
+      "versionDescription": "v2026.12.28.140 (build 276)：Readium Edge TTS 朗读本章（共享缓存）、搜索回退、工具栏浮动、书架去重。",
       "minOSVersion": "17.0",
-      "size": 14809746
+      "size": 14825863
     }
   ]
 }
