@@ -716,14 +716,17 @@ struct SettingsImportExportView: View {
             .ignoresSafeArea()
         }
         .sheet(isPresented: $showSettingsImport) {
-            SettingsImportPicker { url in
+            SettingsImportPicker { data, fileName, errorMessage in
                 showSettingsImport = false
-                guard let url else { return }
-                do {
-                    pendingImportData = try Data(contentsOf: url)
-                    showImportConfirm = true
-                } catch {
-                    settingsIOMessage = "读取文件失败：\(error.localizedDescription)"
+                if let errorMessage {
+                    settingsIOMessage = "读取文件失败：\(errorMessage)"
+                    return
+                }
+                guard let data, !data.isEmpty else { return }
+                pendingImportData = data
+                showImportConfirm = true
+                if let fileName {
+                    settingsIOMessage = "已选：\(fileName)（\(data.count) 字节）"
                 }
             }
         }

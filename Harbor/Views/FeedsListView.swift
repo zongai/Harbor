@@ -448,20 +448,15 @@ struct FeedsListView: View {
             importMessage = "仅支持 .opml / .xml / .rss / .atom / .txt 文件（当前：.\(ext)）"
             return
         }
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        var data: Data?
-        let coordinator = NSFileCoordinator()
-        var coordError: NSError?
-        coordinator.coordinate(readingItemAt: url, error: &coordError) { coordinated in
-            data = try? Data(contentsOf: coordinated)
+        let data: Data
+        do {
+            data = try HarborDocumentRead.data(from: url)
+        } catch {
+            importMessage = "无法读取该文件（\(url.lastPathComponent)）：\(error.localizedDescription)"
+            return
         }
-        if data == nil { data = try? Data(contentsOf: url) }
-        if data == nil, let copied = try? Data(contentsOf: URL(fileURLWithPath: url.path)) {
-            data = copied
-        }
-        guard let data, !data.isEmpty else {
-            importMessage = "无法读取该文件（\(url.lastPathComponent)）"
+        guard !data.isEmpty else {
+            importMessage = "文件为空（\(url.lastPathComponent)）"
             return
         }
         if ext == "txt" {

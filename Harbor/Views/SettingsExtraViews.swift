@@ -506,20 +506,84 @@ struct SettingsExportPicker: UIViewControllerRepresentable {
 }
 
 struct SettingsImportPicker: UIViewControllerRepresentable {
-    var onPick: (URL?) -> Void
+    /// 成功时回调已读入的 Data；取消为 nil；读失败时 errorMessage 非空
+    var onPick: (_ data: Data?, _ fileName: String?, _ errorMessage: String?) -> Void
     func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick) }
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.json, .data], asCopy: true)
+        // json / data / plainText：兼容旧备份扩展名缺失或被标成 text
+        let types: [UTType] = [.json, .data, .plainText, .item]
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
         picker.delegate = context.coordinator
+        picker.shouldShowFileExtensions = true
         return picker
     }
     func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
     final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        let onPick: (URL?) -> Void
-        init(onPick: @escaping (URL?) -> Void) { self.onPick = onPick }
-        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { onPick(nil) }
+        let onPick: (Data?, String?, String?) -> Void
+        init(onPick: @escaping (Data?, String?, String?) -> Void) { self.onPick = onPick }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            DispatchQueue.main.async { self.onPick(nil, nil, nil) }
+        }
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            onPick(urls.first)
+            guard let url = urls.first else {
+                DispatchQueue.main.async { self.onPick(nil, nil, nil) }
+                return
+            }
+            // 在 picker 仍持有临时副本时同步读完，避免 sheet 关闭后路径失效
+            do {
+                let data = try HarborDocumentRead.data(from: url)
+                let name = url.lastPathComponent
+                DispatchQueue.main.async { self.onPick(data, name, nil) }
+            } catch {
+                let msg = error.localizedDescription
+                DispatchQueue.main.async { self.onPick(nil, url.lastPathComponent, msg) }
+            }
         }
     }
 }
+
+
+
+/// 从文件选择器 URL 可靠读入 Data（安全作用域 + 协调器 + 拷贝到本应用临时目录）
+enum HarborDocumentRead {
+    static func data(from url: URL) throws -> Data {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+
+        var data: Data?
+        var coordError: NSError?
+        let coordinator = NSFileCoordinator()
+        coordinator.coordinate(readingItemAt: url, error: &coordError) { coordinated in
+            data = try? Data(contentsOf: coordinated, options: [.mappedIfSafe])
+        }
+        if let data, !data.isEmpty { return data }
+
+        if let d = try? Data(contentsOf: url, options: [.mappedIfSafe]), !d.isEmpty {
+            return d
+        }
+
+        // 再拷到沙盒临时路径后读（iCloud / Files 未完成下载或 asCopy 生命周期问题）
+        let dest = FileManager.default.temporaryDirectory
+            .appendingPathComponent("harbor-import-\(UUID().uuidString)-\(url.lastPathComponent)")
+        do {
+            if FileManager.default.fileExists(atPath: dest.path) {
+                try FileManager.default.removeItem(at: dest)
+            }
+            try FileManager.default.copyItem(at: url, to: dest)
+            defer { try? FileManager.default.removeItem(at: dest) }
+            let d = try Data(contentsOf: dest)
+            if d.isEmpty {
+                throw NSError(
+                    domain: NSCocoaErrorDomain,
+                    code: NSFileReadCorruptFileError,
+                    userInfo: [NSLocalizedDescriptionKey: "文件为空"]
+                )
+            }
+            return d
+        } catch {
+            if let coordError { throw coordError }
+            throw error
+        }
+    }
+}
+

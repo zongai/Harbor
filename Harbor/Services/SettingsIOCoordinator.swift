@@ -110,7 +110,21 @@ final class SettingsIOCoordinator {
     }
 
     func importSettingsJSON(_ data: Data) throws {
-        let payload = try JSONDecoder().decode(AppStore.SettingsExportPayload.self, from: data)
+        var data = data
+        // UTF-8 BOM
+        if data.count >= 3, data[0] == 0xEF, data[1] == 0xBB, data[2] == 0xBF {
+            data = data.dropFirst(3)
+        }
+        let payload: AppStore.SettingsExportPayload
+        do {
+            payload = try JSONDecoder().decode(AppStore.SettingsExportPayload.self, from: data)
+        } catch {
+            throw NSError(
+                domain: "HarborSettingsImport",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "备份格式无法解析（可能不是 Harbor 设置 JSON，或版本过旧/损坏）：\(error.localizedDescription)"]
+            )
+        }
         // v6+：整包偏好快照优先（覆盖所有已注册设置，含日后新增字段）
         if let snap = payload.settings {
             store.applyPersistedSettings(snap)
