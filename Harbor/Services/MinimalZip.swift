@@ -146,8 +146,10 @@ enum MinimalZip {
                 throw BookImportError.unzipFailed("中央目录条目签名非法")
             }
 
-            let generalFlag = Int(readU16(data, pos + 10))
-            let method = Int(readU16(data, pos + 12))
+            // Central directory (APPNOTE): flag@+8, method@+10, time@+12, date@+14, crc@+16,
+            // comp@+20, uncomp@+24, nameLen@+28, extraLen@+30, commentLen@+32, localOff@+42
+            let generalFlag = Int(readU16(data, pos + 8))
+            let method = Int(readU16(data, pos + 10))
             var compSize = Int(readU32(data, pos + 20))
             var uncompSize = Int(readU32(data, pos + 24))
             let nameLen = Int(readU16(data, pos + 28))

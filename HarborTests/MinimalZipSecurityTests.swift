@@ -5,7 +5,7 @@ import XCTest
 final class MinimalZipSecurityTests: XCTestCase {
 
     /// 最小合法 store ZIP（本地头 + 中央目录 + EOCD）
-    private static func makeStoreZip(entries: [(name: String, data: Data)]) -> Data {
+    private static func makeStoreZip(entries: [(name: String, data: Data)], modTime: UInt16 = 0, modDate: UInt16 = 0) -> Data {
         var out = Data()
         var localOffsets: [UInt32] = []
 
@@ -17,8 +17,8 @@ final class MinimalZipSecurityTests: XCTestCase {
             out.append(contentsOf: UInt16(20).littleEndianBytes) // version needed
             out.append(contentsOf: UInt16(0).littleEndianBytes)  // flags
             out.append(contentsOf: UInt16(0).littleEndianBytes)  // method store
-            out.append(contentsOf: UInt16(0).littleEndianBytes)  // time
-            out.append(contentsOf: UInt16(0).littleEndianBytes)  // date
+            out.append(contentsOf: modTime.littleEndianBytes)  // time
+            out.append(contentsOf: modDate.littleEndianBytes)  // date
             out.append(contentsOf: UInt32(0).littleEndianBytes)  // crc
             out.append(contentsOf: UInt32(data.count).littleEndianBytes)
             out.append(contentsOf: UInt32(data.count).littleEndianBytes)
@@ -36,8 +36,8 @@ final class MinimalZipSecurityTests: XCTestCase {
             out.append(contentsOf: UInt16(20).littleEndianBytes) // ver needed
             out.append(contentsOf: UInt16(0).littleEndianBytes)  // flags
             out.append(contentsOf: UInt16(0).littleEndianBytes)  // method
-            out.append(contentsOf: UInt16(0).littleEndianBytes)  // time
-            out.append(contentsOf: UInt16(0).littleEndianBytes)  // date
+            out.append(contentsOf: modTime.littleEndianBytes)  // time
+            out.append(contentsOf: modDate.littleEndianBytes)  // date
             out.append(contentsOf: UInt32(0).littleEndianBytes)  // crc
             out.append(contentsOf: UInt32(data.count).littleEndianBytes)
             out.append(contentsOf: UInt32(data.count).littleEndianBytes)
@@ -74,6 +74,21 @@ final class MinimalZipSecurityTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("zip-abs-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         XCTAssertThrowsError(try MinimalZip.extract(from: zip, to: dir))
+    }
+
+
+    /// 回归：中央目录 method 在 +10；勿把 +12 的 DOS 时间当成压缩方式（用户报 45169/mimetype）
+    func testMimetypeWithNonZeroModTimeExtracts() throws {
+        let payload = Data("application/epub+zip".utf8)
+        let zip = Self.makeStoreZip(
+            entries: [(name: "mimetype", data: payload)],
+            modTime: 45169,
+            modDate: 0x4A3C
+        )
+        let entries = try MinimalZip.entries(from: zip)
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertEqual(entries[0].name, "mimetype")
+        XCTAssertEqual(entries[0].data, payload)
     }
 
     func testNormalExtractWorks() throws {
