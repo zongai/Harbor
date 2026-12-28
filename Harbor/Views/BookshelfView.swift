@@ -25,6 +25,7 @@ struct BookshelfView: View {
     /// 显式导航栈，避免透明 NavigationLink 导致返回异常
     @State private var path = NavigationPath()
     @State private var prototypeBook: Book?
+    @State private var dedupeMessage: String?
 
     private var recentBooks: [Book] {
         library.books
@@ -115,6 +116,14 @@ struct BookshelfView: View {
             .listStyle(.insetGrouped)
             .appScreenBackground()
             .navigationTitle("书籍")
+            .alert("书架整理", isPresented: Binding(
+                get: { dedupeMessage != nil },
+                set: { if !$0 { dedupeMessage = nil } }
+            )) {
+                Button("好", role: .cancel) { dedupeMessage = nil }
+            } message: {
+                Text(dedupeMessage ?? "")
+            }
             .navigationBarTitleDisplayMode(.large)
             .navigationDestination(for: UUID.self) { id in
                 if ReaderEngine.current == .readium,
@@ -125,6 +134,18 @@ struct BookshelfView: View {
                 }
             }
             .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("清理重复书籍") {
+                        let n = library.deduplicateBooks()
+                        dedupeMessage = n > 0 ? "已清理 \(n) 本重复书" : "没有发现重复书"
+                    }
+                } label: {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                }
+                .accessibilityLabel("书架整理")
+            }
+
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button {

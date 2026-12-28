@@ -103,6 +103,8 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
     final class ReadiumNavigatorHostController: UIViewController {
         var onHighlight: (() -> Void)?
 
+        override var canBecomeFirstResponder: Bool { true }
+
         func embed(_ child: UIViewController) {
             addChild(child)
             child.view.translatesAutoresizingMaskIntoConstraints = false
@@ -114,6 +116,9 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
                 child.view.trailingAnchor.constraint(equalTo: view.trailingAnchor)
             ])
             child.didMove(toParent: self)
+            DispatchQueue.main.async { [weak self] in
+                _ = self?.becomeFirstResponder()
+            }
         }
 
         @objc func harborHighlightSelection() {

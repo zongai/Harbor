@@ -107,8 +107,31 @@ struct ReadiumPrototypeView: View {
                     // 工具栏隐藏后仍可唤回（WebView 会吃掉 simultaneousGesture）
                     if !showChrome {
                         VStack {
-                            HStack {
+                            HStack(spacing: 10) {
                                 Spacer()
+                                Button {
+                                    bookmarks = BookBookmarkStore.load(bookID: book.id)
+                                    showBookmarks = true
+                                    showChrome = true
+                                } label: {
+                                    Image(systemName: "bookmark.fill")
+                                        .font(.system(size: 18, weight: .semibold))
+                                        .foregroundStyle(.primary)
+                                        .padding(10)
+                                        .background(.ultraThinMaterial, in: Circle())
+                                }
+                                .accessibilityLabel("书签")
+                                Button {
+                                    showSearch = true
+                                    showChrome = true
+                                } label: {
+                                    Image(systemName: "magnifyingglass")
+                                        .font(.system(size: 18, weight: .semibold))
+                                        .foregroundStyle(.primary)
+                                        .padding(10)
+                                        .background(.ultraThinMaterial, in: Circle())
+                                }
+                                .accessibilityLabel("搜索")
                                 Button {
                                     withAnimation(.easeInOut(duration: 0.15)) { showChrome = true }
                                 } label: {
@@ -120,9 +143,9 @@ struct ReadiumPrototypeView: View {
                                         .background(.ultraThinMaterial, in: Circle())
                                 }
                                 .accessibilityLabel("显示工具栏")
-                                .padding(.trailing, 12)
-                                .padding(.top, 8)
                             }
+                            .padding(.trailing, 12)
+                            .padding(.top, 8)
                             Spacer()
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)

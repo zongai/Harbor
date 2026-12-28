@@ -40,6 +40,8 @@ final class BookLibrary {
         books = list.sorted {
             ($0.lastReadDate ?? $0.importDate) > ($1.lastReadDate ?? $1.importDate)
         }
+        // 启动时静默合并明显重复项
+        _ = deduplicateBooks()
     }
 
     private func saveIndex() {
@@ -133,6 +135,60 @@ final class BookLibrary {
     func existingBook(matchingTitle title: String, author: String? = nil, fileSize: Int64 = 0) -> Book? {
         books.first { Self.isLikelySameBook($0, title: title, author: author, fileSize: fileSize) }
     }
+
+    /// 清理已存在的重复书：保留阅读进度更高 / 最近阅读更新者，删除其余文件目录。
+    @discardableResult
+    func deduplicateBooks() -> Int {
+        var keep: [Book] = []
+        var removed = 0
+        // 按 normalize title 分组
+        var groups: [String: [Book]] = [:]
+        for b in books {
+            let key = Self.normalizeBookTitle(b.title)
+            groups[key, default: []].append(b)
+        }
+        for (_, list) in groups {
+            if list.count == 1 {
+                keep.append(list[0])
+                continue
+            }
+            // 进一步按 size 分组
+            var bySize: [Int64: [Book]] = [:]
+            for b in list {
+                bySize[b.fileSize, default: []].append(b)
+            }
+            for (_, same) in bySize {
+                if same.count == 1 {
+                    keep.append(same[0])
+                    continue
+                }
+                let winner = same.max { a, b in
+                    if a.readingProgress != b.readingProgress {
+                        return a.readingProgress < b.readingProgress
+                    }
+                    return (a.lastReadDate ?? a.importDate) < (b.lastReadDate ?? b.importDate)
+                }!
+                keep.append(winner)
+                for loser in same where loser.id != winner.id {
+                    removed += 1
+                    try? FileManager.default.removeItem(at: Self.bookDirectory(id: loser.id))
+                    BookTTSController.clearBookCache(bookID: loser.id)
+                    BookTranslationService.clearBook(bookID: loser.id)
+                    BookJobProgress.clearTTS(bookID: loser.id)
+                    BookJobProgress.clearTranslate(bookID: loser.id)
+                    BookTTSPositionStore.clear(bookID: loser.id)
+                }
+            }
+        }
+        if removed > 0 {
+            books = keep.sorted {
+                ($0.lastReadDate ?? $0.importDate) > ($1.lastReadDate ?? $1.importDate)
+            }
+            saveIndex()
+        }
+        return removed
+    }
+
 
     func deleteBook(id: UUID) {
         books.removeAll { $0.id == id }
