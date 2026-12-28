@@ -19,6 +19,7 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
     var highlightsToApply: [BookHighlight] = []
     /// 选区菜单创建高亮
     var onHighlightFromSelection: ((Locator) -> Void)?
+    @Binding var requestHighlightTick: Int
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
@@ -79,6 +80,11 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
         navigator.submitPreferences(preferences)
         context.coordinator.applyHighlights(highlightsToApply, on: navigator)
 
+        if context.coordinator.lastHighlightTick != requestHighlightTick {
+            context.coordinator.lastHighlightTick = requestHighlightTick
+            context.coordinator.handleHighlightSelection()
+        }
+
         if let link = goToLink {
             Task { @MainActor in
                 _ = await navigator.go(to: link)
@@ -121,8 +127,10 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
         var onExternalURL: ((URL) -> Void)?
         var onNote: ((String, String) -> Void)?
         var onHighlightFromSelection: ((Locator) -> Void)?
+    @Binding var requestHighlightTick: Int
         weak var navigator: EPUBNavigatorViewController?
         private var contentRuleList: WKContentRuleList?
+        var lastHighlightTick: Int = 0
 
         init(
             onLocationChange: ((Locator) -> Void)?,

@@ -22,6 +22,7 @@ struct ReadiumPrototypeView: View {
     @State private var progressFraction: Double = 0
     @State private var showReader: Bool = true
     @State private var showChrome: Bool = true
+    @State private var requestHighlightTick: Int = 0
     @State private var showBookmarks: Bool = false
     @State private var showHighlights: Bool = false
     @State private var editingHighlight: BookHighlight?
@@ -92,6 +93,7 @@ struct ReadiumPrototypeView: View {
                             footnoteContent = content
                         },
                         highlightsToApply: highlights,
+                        requestHighlightTick: $requestHighlightTick,
                         onHighlightFromSelection: { locator in
                             let json = (try? locator.jsonString()) ?? ""
                             guard !json.isEmpty else { return }
@@ -101,14 +103,31 @@ struct ReadiumPrototypeView: View {
                         }
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .simultaneousGesture(
-                        TapGesture().onEnded {
-                            withAnimation(.easeInOut(duration: 0.15)) {
-                                showChrome.toggle()
+
+                    // 工具栏隐藏后仍可唤回（WebView 会吃掉 simultaneousGesture）
+                    if !showChrome {
+                        VStack {
+                            HStack {
+                                Spacer()
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.15)) { showChrome = true }
+                                } label: {
+                                    Image(systemName: "ellipsis.circle.fill")
+                                        .font(.system(size: 28))
+                                        .symbolRenderingMode(.hierarchical)
+                                        .foregroundStyle(.primary)
+                                        .padding(10)
+                                        .background(.ultraThinMaterial, in: Circle())
+                                }
+                                .accessibilityLabel("显示工具栏")
+                                .padding(.trailing, 12)
+                                .padding(.top, 8)
                             }
+                            Spacer()
                         }
-                    )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .allowsHitTesting(true)
+                    }
 
                     if showChrome {
                         VStack(spacing: 2) {
@@ -138,6 +157,7 @@ struct ReadiumPrototypeView: View {
         .navigationTitle(showChrome || !showReader ? "Readium 原型" : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(showChrome || !showReader ? .visible : .hidden, for: .navigationBar)
+        // 隐藏时靠右上浮动按钮恢复；见 ZStack
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 if publication != nil {
@@ -182,11 +202,16 @@ struct ReadiumPrototypeView: View {
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                if publication != nil, !lastLocatorJSON.isEmpty {
+                if publication != nil {
                     Button {
-                        _ = BookHighlightStore.add(bookID: book.id, locatorJSON: lastLocatorJSON)
-                        highlights = BookHighlightStore.load(bookID: book.id)
-                        bookmarkHint = "已记录高亮（共 \(highlights.count)）"
+                        let before = highlights.count
+                        requestHighlightTick += 1
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 300_000_000)
+                            if highlights.count == before {
+                                bookmarkHint = "请先长按选中文字，再用选区菜单「高亮」或本按钮"
+                            }
+                        }
                     } label: {
                         Image(systemName: "highlighter")
                     }
@@ -459,24 +484,67 @@ struct ReadiumPrototypeView: View {
     }
 
     private func runSearch() async {
-        guard let publication else { return }
+        guard publication != nil else { return }
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
         isSearching = true
         searchError = nil
         searchResults = []
         defer { isSearching = false }
-        do {
-            let iterator = try await publication.search(query: q).get()
-            var collected: [Locator] = []
-            while collected.count < 80 {
-                guard let page = try await iterator.next().get() else { break }
-                collected.append(contentsOf: page.locators)
+        var collected: [Locator] = []
+        if let publication {
+            do {
+                let iterator = try await publication.search(query: q).get()
+                while collected.count < 80 {
+                    guard let page = try await iterator.next().get() else { break }
+                    collected.append(contentsOf: page.locators)
+                }
+            } catch {
+                searchError = error.localizedDescription
             }
-            searchResults = collected
-        } catch {
-            searchError = error.localizedDescription
         }
+        if collected.isEmpty {
+            collected = Self.searchExtractedHTML(bookID: book.id, query: q, limit: 80)
+            if collected.isEmpty {
+                if searchError == nil { searchError = "无匹配结果" }
+            } else {
+                searchError = nil
+            }
+        }
+        searchResults = collected
+    }
+
+    private static func searchExtractedHTML(bookID: UUID, query: String, limit: Int) -> [Locator] {
+        let root = BookLibrary.bookDirectory(id: bookID).appendingPathComponent("extracted", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: root.path),
+              let en = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else {
+            return []
+        }
+        let q = query.lowercased()
+        var out: [Locator] = []
+        for case let url as URL in en {
+            let ext = url.pathExtension.lowercased()
+            guard ext == "html" || ext == "xhtml" || ext == "htm" else { continue }
+            guard let data = try? Data(contentsOf: url),
+                  let html = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) else { continue }
+            let plain = ReadiumContentExtract.stripHTML(html)
+            let lower = plain.lowercased()
+            guard let range = lower.range(of: q) else { continue }
+            let start = plain.index(range.lowerBound, offsetBy: -48, limitedBy: plain.startIndex) ?? plain.startIndex
+            let end = plain.index(range.upperBound, offsetBy: 72, limitedBy: plain.endIndex) ?? plain.endIndex
+            var snippet = String(plain[start..<end])
+            snippet = snippet.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
+            let rel = String(url.path.dropFirst(root.path.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let escapedSnippet = snippet
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+            let json = "{\"href\":\"\(rel)\",\"type\":\"application/xhtml+xml\",\"locations\":{},\"text\":{\"highlight\":\"\(escapedSnippet)\"}}"
+            if let loc = locator(from: json) {
+                out.append(loc)
+            }
+            if out.count >= limit { break }
+        }
+        return out
     }
 
 
@@ -502,7 +570,13 @@ struct ReadiumPrototypeView: View {
                     .foregroundStyle(theme.muted)
                     .lineLimit(2)
             }
-            Text("轻点正文可显隐工具栏")
+            if !bookmarkHint.isEmpty {
+                Text(bookmarkHint)
+                    .font(AppTypography.caption())
+                    .foregroundStyle(theme.accent)
+                    .lineLimit(2)
+            }
+            Text("点右上「⋯」可恢复工具栏；长按选字后用「高亮」")
                 .font(AppTypography.caption())
                 .foregroundStyle(theme.muted.opacity(0.8))
         }
@@ -569,7 +643,7 @@ struct ReadiumPrototypeView: View {
                 } label: {
                     Text(isSpeakingPreview ? "停止朗读预览" : "朗读提取预览（系统 TTS）")
                 }
-                .disabled(extractPreview.isEmpty)
+                .disabled(false)
                 if !translationPreview.isEmpty {
                     Text(translationPreview)
                         .font(AppTypography.caption())
@@ -678,15 +752,29 @@ struct ReadiumPrototypeView: View {
             isSpeakingPreview = false
             return
         }
-        let sample = String(extractPreview.prefix(1200)).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !sample.isEmpty else { return }
+        var sample = String(extractPreview.prefix(2000)).trimmingCharacters(in: .whitespacesAndNewlines)
+        if sample.isEmpty {
+            // 未提取预览时：读当前章节纯文本
+            if let loc = Self.locator(from: lastLocatorJSON) ?? initialLocator {
+                let href = loc.href
+                let base = href.split(separator: "#").first.map(String.init) ?? href
+                let dir = BookLibrary.bookDirectory(id: book.id)
+                if let html = EPUBParser.loadChapterHTML(bookDirectory: dir, href: base) {
+                    sample = String(ReadiumContentExtract.stripHTML(html).prefix(2000))
+                }
+            }
+        }
+        guard !sample.isEmpty else {
+            bookmarkHint = "没有可朗读的文本，请先打开章节或提取预览"
+            return
+        }
         let u = AVSpeechUtterance(string: sample)
         u.rate = AVSpeechUtteranceDefaultSpeechRate
+        u.prefersAssistiveTechnologySettings = true
         isSpeakingPreview = true
         speechSynthesizer.speak(u)
-        // Best-effort: clear flag after a delay; full delegate wiring is out of scope for prototype.
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 60_000_000_000)
+            try? await Task.sleep(nanoseconds: 90_000_000_000)
             isSpeakingPreview = false
         }
     }

@@ -211,6 +211,12 @@ struct OPDSBrowserView: View {
                   let title = note.userInfo?["title"] as? String else { return }
             Task {
                 do {
+                    let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
+                    if let existing = library.existingBook(matchingTitle: title, fileSize: size) {
+                        try? FileManager.default.removeItem(at: file)
+                        statusMessage = "已在书架：\(existing.title)"
+                        return
+                    }
                     statusMessage = "正在导入书架…"
                     let book = try await library.importEPUB(from: file)
                     try? FileManager.default.removeItem(at: file)

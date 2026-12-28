@@ -86,6 +86,14 @@ final class BookLibrary {
             }.value
 
             var book = parseResult.book
+            // 去重：同标题 + 同文件大小（可选同作者）视为已入库
+            let incomingSize = (try? FileManager.default.attributesOfItem(atPath: destEPUB.path)[.size] as? NSNumber)?.int64Value
+                ?? book.fileSize
+            book.fileSize = incomingSize
+            if let existing = books.first(where: { Self.isLikelySameBook($0, title: book.title, author: book.author, fileSize: incomingSize) }) {
+                try? FileManager.default.removeItem(at: dir)
+                return existing
+            }
             if let cover = parseResult.coverData, let name = book.coverFileName {
                 try? cover.write(to: dir.appendingPathComponent(name), options: [.atomic])
             }
@@ -103,6 +111,27 @@ final class BookLibrary {
             try? FileManager.default.removeItem(at: dir)
             throw error
         }
+    }
+
+
+    private static func normalizeBookTitle(_ s: String) -> String {
+        s.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+    }
+
+    private static func isLikelySameBook(_ a: Book, title: String, author: String?, fileSize: Int64) -> Bool {
+        guard normalizeBookTitle(a.title) == normalizeBookTitle(title) else { return false }
+        if fileSize > 0, a.fileSize > 0, a.fileSize != fileSize { return false }
+        let aa = (a.author ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let bb = (author ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !aa.isEmpty, !bb.isEmpty, aa != bb { return false }
+        return true
+    }
+
+    /// 按标题粗查是否已在书架（OPDS 入库前可提示）
+    func existingBook(matchingTitle title: String, author: String? = nil, fileSize: Int64 = 0) -> Book? {
+        books.first { Self.isLikelySameBook($0, title: title, author: author, fileSize: fileSize) }
     }
 
     func deleteBook(id: UUID) {
