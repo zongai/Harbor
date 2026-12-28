@@ -129,7 +129,7 @@ Harbor/
 | Build（`CFBundleVersion`） | `CURRENT_PROJECT_VERSION`（随发布构建递增） |
 | CI 展示 | `vYYYY.MM.DD.NNN-build{run_number}`（见设置页 / AppVersion） |
 
-正式功能以 **main** 与 GitHub Releases 为准。当前开发分支 `ai/epub-o1` 已包含 iCloud 同步加固、网络防护与 IPv6 等修复；最新包见 [Releases](https://github.com/zongai/Harbor/releases)（如 `v2026.12.28.136（分支 ai/epub-o1）`）。
+正式功能以 **main** 与 GitHub Releases 为准。当前开发分支 `ai/epub-o1` 已包含 iCloud 同步加固、网络防护与 IPv6 等修复；最新包见 [Releases](https://github.com/zongai/Harbor/releases)（如 `v2026.12.28.137（分支 ai/epub-o1）`）。
 
 最新构建见 [GitHub Releases](https://github.com/zongai/Harbor/releases) 与 [Actions](https://github.com/zongai/Harbor/actions)。
 
