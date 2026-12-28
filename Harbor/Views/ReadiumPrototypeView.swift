@@ -64,106 +64,11 @@ struct ReadiumPrototypeView: View {
     }
 
     var body: some View {
-        mainStack
+        AnyView(decoratedStack)
     }
 
-    @ViewBuilder
-    private var mainStack: some View {
-        VStack(spacing: 0) {
-            if showReader, let publication {
-                if showChrome {
-                    controlsBar
-                }
-                ZStack(alignment: .bottom) {
-                    ReadiumEPUBNavigatorView(
-                        publication: publication,
-                        scrollEnabled: scrollEnabled,
-                        fontSize: fontSize,
-                        initialLocator: initialLocator,
-                        goToLink: $goToLink,
-                        goToLocator: $goToLocator,
-                        onLocationChange: handleLocationChange,
-                        onExternalURL: { pendingExternalURL = $0 },
-                        onNote: { footnoteContent = $0; footnoteTitle = $1 },
-                        highlightsToApply: highlights,
-                        requestHighlightTick: $requestHighlightTick,
-                        onHighlightFromSelection: handleHighlightFromSelection
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                    // 工具栏隐藏后仍可唤回（WebView 会吃掉 simultaneousGesture）
-                    if !showChrome {
-                        VStack {
-                            HStack(spacing: 10) {
-                                Spacer()
-                                Button {
-                                    bookmarks = BookBookmarkStore.load(bookID: book.id)
-                                    showBookmarks = true
-                                    showChrome = true
-                                } label: {
-                                    Image(systemName: "bookmark.fill")
-                                        .font(.system(size: 18, weight: .semibold))
-                                        .foregroundStyle(.primary)
-                                        .padding(10)
-                                        .background(.ultraThinMaterial, in: Circle())
-                                }
-                                .accessibilityLabel("书签")
-                                Button {
-                                    showSearch = true
-                                    showChrome = true
-                                } label: {
-                                    Image(systemName: "magnifyingglass")
-                                        .font(.system(size: 18, weight: .semibold))
-                                        .foregroundStyle(.primary)
-                                        .padding(10)
-                                        .background(.ultraThinMaterial, in: Circle())
-                                }
-                                .accessibilityLabel("搜索")
-                                Button {
-                                    withAnimation(.easeInOut(duration: 0.15)) { showChrome = true }
-                                } label: {
-                                    Image(systemName: "ellipsis.circle.fill")
-                                        .font(.system(size: 28))
-                                        .symbolRenderingMode(.hierarchical)
-                                        .foregroundStyle(.primary)
-                                        .padding(10)
-                                        .background(.ultraThinMaterial, in: Circle())
-                                }
-                                .accessibilityLabel("显示工具栏")
-                            }
-                            .padding(.trailing, 12)
-                            .padding(.top, 8)
-                            Spacer()
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                        .allowsHitTesting(true)
-                    }
-
-                    if showChrome {
-                        VStack(spacing: 2) {
-                            Slider(
-                                value: $progressFraction,
-                                in: 0...1,
-                                onEditingChanged: { editing in
-                                    if !editing {
-                                        seekToProgress(progressFraction)
-                                    }
-                                }
-                            )
-                            .accessibilityLabel("全书进度")
-                            Text("\(Int(progressFraction * 100))%")
-                                .font(AppTypography.caption())
-                                .foregroundStyle(theme.muted)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 6)
-                        .background(theme.card.opacity(0.9))
-                    }
-                }
-            } else {
-                metaList
-            }
-        }
+    private var decoratedStack: some View {
+        coreStack
         .navigationTitle(showChrome || !showReader ? "Readium 原型" : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(showChrome || !showReader ? .visible : .hidden, for: .navigationBar)
@@ -491,6 +396,105 @@ struct ReadiumPrototypeView: View {
             }
         }
         .task { await open() }
+    }
+
+    @ViewBuilder
+    private var coreStack: some View {
+        VStack(spacing: 0) {
+            if showReader, let publication {
+                if showChrome {
+                    controlsBar
+                }
+                ZStack(alignment: .bottom) {
+                    ReadiumEPUBNavigatorView(
+                        publication: publication,
+                        scrollEnabled: scrollEnabled,
+                        fontSize: fontSize,
+                        initialLocator: initialLocator,
+                        goToLink: $goToLink,
+                        goToLocator: $goToLocator,
+                        onLocationChange: handleLocationChange,
+                        onExternalURL: { pendingExternalURL = $0 },
+                        onNote: { footnoteContent = $0; footnoteTitle = $1 },
+                        highlightsToApply: highlights,
+                        requestHighlightTick: $requestHighlightTick,
+                        onHighlightFromSelection: handleHighlightFromSelection
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    // 工具栏隐藏后仍可唤回（WebView 会吃掉 simultaneousGesture）
+                    if !showChrome {
+                        VStack {
+                            HStack(spacing: 10) {
+                                Spacer()
+                                Button {
+                                    bookmarks = BookBookmarkStore.load(bookID: book.id)
+                                    showBookmarks = true
+                                    showChrome = true
+                                } label: {
+                                    Image(systemName: "bookmark.fill")
+                                        .font(.system(size: 18, weight: .semibold))
+                                        .foregroundStyle(.primary)
+                                        .padding(10)
+                                        .background(.ultraThinMaterial, in: Circle())
+                                }
+                                .accessibilityLabel("书签")
+                                Button {
+                                    showSearch = true
+                                    showChrome = true
+                                } label: {
+                                    Image(systemName: "magnifyingglass")
+                                        .font(.system(size: 18, weight: .semibold))
+                                        .foregroundStyle(.primary)
+                                        .padding(10)
+                                        .background(.ultraThinMaterial, in: Circle())
+                                }
+                                .accessibilityLabel("搜索")
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.15)) { showChrome = true }
+                                } label: {
+                                    Image(systemName: "ellipsis.circle.fill")
+                                        .font(.system(size: 28))
+                                        .symbolRenderingMode(.hierarchical)
+                                        .foregroundStyle(.primary)
+                                        .padding(10)
+                                        .background(.ultraThinMaterial, in: Circle())
+                                }
+                                .accessibilityLabel("显示工具栏")
+                            }
+                            .padding(.trailing, 12)
+                            .padding(.top, 8)
+                            Spacer()
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .allowsHitTesting(true)
+                    }
+
+                    if showChrome {
+                        VStack(spacing: 2) {
+                            Slider(
+                                value: $progressFraction,
+                                in: 0...1,
+                                onEditingChanged: { editing in
+                                    if !editing {
+                                        seekToProgress(progressFraction)
+                                    }
+                                }
+                            )
+                            .accessibilityLabel("全书进度")
+                            Text("\(Int(progressFraction * 100))%")
+                                .font(AppTypography.caption())
+                                .foregroundStyle(theme.muted)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 6)
+                        .background(theme.card.opacity(0.9))
+                    }
+                }
+            } else {
+                metaList
+            }
+        }
     }
 
     private func runSearch() async {
