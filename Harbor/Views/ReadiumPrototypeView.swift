@@ -64,6 +64,11 @@ struct ReadiumPrototypeView: View {
     }
 
     var body: some View {
+        mainStack
+    }
+
+    @ViewBuilder
+    private var mainStack: some View {
         VStack(spacing: 0) {
             if showReader, let publication {
                 if showChrome {
@@ -779,7 +784,7 @@ struct ReadiumPrototypeView: View {
         if sample.isEmpty {
             // 未提取预览时：读当前章节纯文本
             if let loc = Self.locator(from: lastLocatorJSON) ?? initialLocator {
-                let href = loc.href
+                let href = Self.hrefString(from: loc)
                 let base = href.split(separator: "#").first.map(String.init) ?? href
                 let dir = BookLibrary.bookDirectory(id: book.id)
                 if let html = EPUBParser.loadChapterHTML(bookDirectory: dir, href: base) {
@@ -827,10 +832,10 @@ struct ReadiumPrototypeView: View {
         defer { isTranslatingChapter = false }
         let href: String? = {
             if let loc = Self.locator(from: lastLocatorJSON) {
-                return loc.href
+                return Self.hrefString(from: loc)
             }
             if let loc = initialLocator {
-                return loc.href
+                return Self.hrefString(from: loc)
             }
             return publication.readingOrder.first?.url().string
         }()
@@ -980,6 +985,11 @@ struct ReadiumPrototypeView: View {
             progress = "—"
         }
         return "位置 \(href) · \(progress)"
+    }
+
+    private static func hrefString(from locator: Locator) -> String {
+        // Readium 3: Locator.href is AnyURL（.string 为非可选）
+        locator.href.string
     }
 
     private static func locator(from json: String) -> Locator? {
