@@ -1,5 +1,23 @@
 # Changelog
 
+## [2026.12.28.139] - 2026-12-28
+
+相对 `v1.3-138` / 构建号 138 → **139**（分支 `ai/epub-o1`）。
+
+### Fixed
+- **Readium 搜索**：内置 search 为空时回退扫描解压 HTML
+- **工具栏**：隐藏后右上浮动书签 / 搜索 / ⋯ 可恢复
+- **高亮**：选区菜单与工具栏请求；宿主 first responder
+- **朗读预览**：无提取文本时读当前章节
+- **OPDS / 导入去重**：同标题+大小不重复入库；书架可「清理重复书籍」
+
+### Improved
+- 正式章节翻译入口（共享 BookTranslationService 缓存）
+- ReadiumStateSync.merge LWW
+
+### Known gaps
+- 默认引擎仍 legacy；Edge TTS / iCloud 标注需 K1/K2
+
 ## [2026.12.28.137] - 2026-12-28
 
 相对 `v2026.12.28.136-build265` / 构建号 136 → **137**（分支 `ai/epub-o1`）。
