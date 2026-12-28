@@ -173,6 +173,113 @@ enum OPDSClient {
         }
     }
 
+    /// 用目录的 search 链接执行检索（支持 OpenSearch description 与直接模板）。
+    static func searchFeed(
+        searchURL: String,
+        query: String,
+        username: String? = nil,
+        password: String? = nil
+    ) async throws -> OPDSFeed {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { throw OPDSError.parse("搜索词为空") }
+        let resolved = try await resolveSearchTemplate(
+            searchURL: searchURL,
+            query: q,
+            username: username,
+            password: password
+        )
+        return try await fetchFeed(from: resolved, username: username, password: password)
+    }
+
+    /// 将 search 链接解析为可请求的绝对 URL（替换 {searchTerms} 等占位符）。
+    static func resolveSearchTemplate(
+        searchURL: String,
+        query: String,
+        username: String? = nil,
+        password: String? = nil
+    ) async throws -> String {
+        guard let base = NetworkURLPolicy.validateOPDS(searchURL) else { throw OPDSError.badURL }
+        // 已是带占位符的模板
+        if searchURL.contains("{searchTerms}") || searchURL.contains("{searchterms}")
+            || searchURL.contains("{searchTerms?}") {
+            return substituteSearchTerms(in: searchURL, query: query)
+        }
+        // 可能是 OpenSearch description 文档
+        var req = URLRequest(url: base, timeoutInterval: 20)
+        req.setValue(
+            "application/opensearchdescription+xml, application/xml, text/xml, */*;q=0.8",
+            forHTTPHeaderField: "Accept"
+        )
+        applyBasicAuth(to: &req, username: username, password: password)
+        let (data, response) = try await LimitedURLSession.data(
+            for: req,
+            limit: ResponseSizeLimit.feedXML,
+            allowPrivateRedirect: true
+        )
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            if http.statusCode == 401 || http.statusCode == 403 { throw OPDSError.unauthorized }
+            throw OPDSError.http(http.statusCode)
+        }
+        let text = String(data: data, encoding: .utf8)
+            ?? String(data: data, encoding: .isoLatin1)
+            ?? ""
+        let lower = text.lowercased()
+        if lower.contains("opensearchdescription") || lower.contains("<url ") {
+            if let template = extractOpenSearchTemplate(from: text, baseURL: base) {
+                return substituteSearchTerms(in: template, query: query)
+            }
+        }
+        // 部分 Calibre 直接返回搜索 feed：把 query 拼到 URL
+        if lower.contains("<feed") || lower.contains("application/atom") {
+            // 当作已是结果页：原样返回（调用方会再 fetch 一次，可接受）
+            return searchURL
+        }
+        // 最后尝试 query 参数
+        var comp = URLComponents(url: base, resolvingAgainstBaseURL: false)
+        var items = comp?.queryItems ?? []
+        items.removeAll { $0.name.lowercased() == "query" || $0.name.lowercased() == "q" }
+        items.append(URLQueryItem(name: "query", value: query))
+        comp?.queryItems = items
+        if let s = comp?.string { return s }
+        throw OPDSError.parse("无法解析 OPDS 搜索模板")
+    }
+
+    static func substituteSearchTerms(in template: String, query: String) -> String {
+        let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
+        var s = template
+        for key in ["{searchTerms}", "{searchterms}", "{searchTerms?}", "{searchTerms?}"] {
+            s = s.replacingOccurrences(of: key, with: encoded, options: .caseInsensitive)
+        }
+        // OpenSearch 可选参数：去掉未替换的花括号占位
+        if let re = try? NSRegularExpression(pattern: "\\{[^}]+\\}") {
+            let range = NSRange(s.startIndex..., in: s)
+            s = re.stringByReplacingMatches(in: s, options: [], range: range, withTemplate: "")
+        }
+        return s
+    }
+
+    private static func extractOpenSearchTemplate(from xml: String, baseURL: URL) -> String? {
+        // <Url type="application/atom+xml" template="...{searchTerms}"/>
+        for block in matchTags("Url", in: xml) + matchTags("url", in: xml) {
+            let type = (attr("type", in: block) ?? "").lowercased()
+            let template = attr("template", in: block) ?? attr("href", in: block)
+            guard let t = template, !t.isEmpty else { continue }
+            if type.contains("atom") || type.contains("opds") || type.isEmpty
+                || t.contains("{searchTerms}") || t.contains("{searchterms}") {
+                return absURL(t, base: baseURL) ?? t
+            }
+        }
+        // 宽松：任意带 searchTerms 的属性
+        if let r = xml.range(of: #"(?i)template\s*=\s*"([^"]*\{searchTerms\}[^"]*)""#, options: .regularExpression) {
+            let sub = String(xml[r])
+            if let m = sub.range(of: #"\"([^\"]+)\""#, options: .regularExpression) {
+                let raw = String(sub[m]).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                return absURL(raw, base: baseURL) ?? raw
+            }
+        }
+        return nil
+    }
+
     /// 下载到临时文件，返回本地 URL
     static func downloadEPUB(
         from urlString: String,
@@ -263,11 +370,22 @@ enum OPDSClient {
         let feedTitle = firstTag("title", in: xml) ?? baseURL.host ?? "OPDS"
         var nextURL: String?
         var searchURL: String?
-        for link in matchTags("link", in: xmlPrefix(xml, limit: 8000)) {
-            let rel = attr("rel", in: link) ?? ""
+        // 全 feed 扫描 next/search（不限前 8000 字符；O0）
+        for link in matchTags("link", in: xml) {
+            let rel = (attr("rel", in: link) ?? "").lowercased()
             let href = absURL(attr("href", in: link), base: baseURL)
+            let type = (attr("type", in: link) ?? "").lowercased()
             if rel.contains("next") { nextURL = href }
-            if rel.contains("search") { searchURL = href }
+            if rel.contains("search") {
+                // 优先保留带 opensearch / searchTerms 的模板
+                if searchURL == nil
+                    || type.contains("opensearch")
+                    || (href?.contains("{searchTerms}") == true)
+                    || (href?.contains("{searchterms}") == true)
+                {
+                    searchURL = href
+                }
+            }
         }
 
         var entries: [OPDSEntry] = []

@@ -115,6 +115,8 @@ final class SettingsIOCoordinator {
         if data.count >= 3, data[0] == 0xEF, data[1] == 0xBB, data[2] == 0xBF {
             data = data.dropFirst(3)
         }
+        // 旧备份缺少后来新增的必填字段时，补默认值再解码
+        data = Self.lenientSettingsExportData(data)
         let payload: AppStore.SettingsExportPayload
         do {
             payload = try JSONDecoder().decode(AppStore.SettingsExportPayload.self, from: data)
@@ -122,7 +124,7 @@ final class SettingsIOCoordinator {
             throw NSError(
                 domain: "HarborSettingsImport",
                 code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "备份格式无法解析（可能不是 Harbor 设置 JSON，或版本过旧/损坏）：\(error.localizedDescription)"]
+                userInfo: [NSLocalizedDescriptionKey: "备份格式无法解析（可能不是 Harbor 设置 JSON，或文件损坏）：\(error.localizedDescription)"]
             )
         }
         // v6+：整包偏好快照优先（覆盖所有已注册设置，含日后新增字段）
@@ -176,6 +178,50 @@ final class SettingsIOCoordinator {
         }
         store.saveToStorage()
         NotificationCenter.default.post(name: .harborBookDataDidImport, object: nil)
+    }
+
+
+    /// 为旧版设置备份补齐缺失的必填键，避免 Codable 因缺字段整体失败。
+    private static func lenientSettingsExportData(_ data: Data) -> Data {
+        guard var patched = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return data
+        }
+        let defaults: [String: Any] = [
+            "version": 1,
+            "fontSize": 17.0,
+            "listTitleFontSize": 17.0,
+            "listSummaryFontSize": 14.0,
+            "readerTitleFontSize": 22.0,
+            "aiSummaryFontSize": 16.0,
+            "feedTitleFontSize": 17.0,
+            "groupTitleFontSize": 15.0,
+            "titleDisplayMode": "original",
+            "defaultTranslationEngine": "google",
+            "showReadArticles": true,
+            "translationPrompt": "",
+            "summaryPrompt": "",
+            "explainPrompt": "",
+            "readRetentionDays": 7,
+            "fullContentCacheDays": 7,
+            "ttsVoice": "",
+            "colorTheme": "system",
+            "aiBlacklistTerms": [],
+            "articleBlacklistTerms": [],
+            "aiProviders": []
+        ]
+        for (k, v) in defaults where patched[k] == nil {
+            patched[k] = v
+        }
+        if !(patched["aiProviders"] is [Any]) {
+            patched["aiProviders"] = []
+        }
+        if !(patched["aiBlacklistTerms"] is [Any]) {
+            patched["aiBlacklistTerms"] = []
+        }
+        if !(patched["articleBlacklistTerms"] is [Any]) {
+            patched["articleBlacklistTerms"] = []
+        }
+        return (try? JSONSerialization.data(withJSONObject: patched)) ?? data
     }
 
     private func applyLegacyFlatSettingsExport(_ payload: AppStore.SettingsExportPayload) {

@@ -28,6 +28,9 @@ struct OPDSBrowserView: View {
     @State private var isSelecting: Bool = false
     @State private var selectedIDs: Set<String> = []
     @State private var showDownloadQueue: Bool = false
+    /// 当前列表是否来自目录搜索结果（有 searchURL 时）
+    @State private var isCatalogSearchActive: Bool = false
+    @State private var searchError: String?
 
     private var navigationEntries: [OPDSEntry] {
         (feed?.entries ?? []).filter(\.isNavigation)
@@ -171,7 +174,10 @@ struct OPDSBrowserView: View {
         .navigationTitle(feed?.title ?? rootTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { browserToolbar }
-        .searchable(text: $searchText, prompt: "搜索本页书名/作者")
+        .searchable(text: $searchText, prompt: (feed?.searchURL != nil) ? "搜索书库（Calibre）" : "搜索本页书名/作者")
+        .onSubmit(of: .search) {
+            Task { await submitCatalogSearch() }
+        }
         .sheet(isPresented: $showDownloadQueue) {
             NavigationStack {
                 OPDSDownloadQueueView()
@@ -338,21 +344,87 @@ struct OPDSBrowserView: View {
         }
     }
 
+    private func submitCatalogSearch() async {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        searchError = nil
+        guard !q.isEmpty else {
+            // 清空搜索词：回到根目录
+            if isCatalogSearchActive {
+                isCatalogSearchActive = false
+                await load(url: rootURL)
+            }
+            return
+        }
+        // 优先用当前 feed 的 search；缺失则回根目录再取
+        var searchLink = feed?.searchURL
+        if searchLink == nil {
+            do {
+                let root = try await OPDSClient.fetchFeed(
+                    from: rootURL,
+                    username: username.isEmpty ? nil : username,
+                    password: password.isEmpty ? nil : password
+                )
+                searchLink = root.searchURL
+            } catch {
+                searchError = error.localizedDescription
+                statusMessage = "搜索失败：\(error.localizedDescription)"
+                return
+            }
+        }
+        guard let searchLink else {
+            statusMessage = "当前目录无搜索接口，仅过滤本页结果"
+            return
+        }
+        isLoading = true
+        statusMessage = "正在搜索「\(q)」…"
+        defer { isLoading = false }
+        do {
+            let result = try await OPDSClient.searchFeed(
+                searchURL: searchLink,
+                query: q,
+                username: username.isEmpty ? nil : username,
+                password: password.isEmpty ? nil : password
+            )
+            // 保留 searchURL 便于继续搜索
+            var merged = result
+            if merged.searchURL == nil {
+                merged.searchURL = searchLink
+            }
+            feed = merged
+            isCatalogSearchActive = true
+            path = []
+            statusMessage = result.entries.isEmpty ? "无搜索结果" : "搜索到 \(result.entries.filter { !$0.isNavigation }.count) 本"
+        } catch {
+            searchError = error.localizedDescription
+            statusMessage = "搜索失败：\(error.localizedDescription)"
+        }
+    }
+
     private func load(url: String, append: Bool = false) async {
+
         isLoading = true
         errorMessage = nil
         do {
             let f = try await OPDSClient.fetchFeed(
                 from: url,
-                username: username,
-                password: password
+                username: username.isEmpty ? nil : username,
+                password: password.isEmpty ? nil : password
             )
             if append, var existing = feed {
                 existing.entries.append(contentsOf: f.entries)
                 existing.nextURL = f.nextURL
+                if existing.searchURL == nil { existing.searchURL = f.searchURL }
                 feed = existing
             } else {
-                feed = f
+                var loaded = f
+                // 子目录常不带 search：保留根目录搜索链接
+                if loaded.searchURL == nil, let kept = feed?.searchURL {
+                    loaded.searchURL = kept
+                }
+                feed = loaded
+                if url == rootURL {
+                    isCatalogSearchActive = false
+                }
             }
             if !append {
                 if path.last != url, url != rootURL {
