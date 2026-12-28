@@ -315,6 +315,7 @@ struct OPDSBrowserView: View {
             WaterfallGrid(items: publicationEntries, columns: cols, spacing: 10) { entry in
                 OPDSPosterCard(
                     entry: entry,
+                    catalogRootURL: rootURL,
                     username: username,
                     password: password,
                     isDownloading: downloadingID == entry.id,
@@ -423,6 +424,7 @@ private struct WaterfallGrid<Item: Identifiable, Content: View>: View {
 private struct OPDSPosterCard: View {
     @Environment(\.theme) private var theme
     let entry: OPDSEntry
+    var catalogRootURL: String? = nil
     var username: String?
     var password: String?
     var isDownloading: Bool
@@ -436,9 +438,11 @@ private struct OPDSPosterCard: View {
                 ZStack(alignment: .bottom) {
                     OPDSCoverImage(
                         urlString: entry.coverURL,
+                        catalogRootURL: catalogRootURL,
                         username: username,
                         password: password
                     )
+                    .id(entry.coverURL ?? entry.id)
                     .aspectRatio(2 / 3, contentMode: .fill)
                     .frame(maxWidth: .infinity)
                     .clipped()
@@ -508,23 +512,26 @@ private struct OPDSPosterCard: View {
 
 }
 
-/// 支持可选 Basic 认证的封面图
+/// 支持可选 Basic 认证的封面图（按完整 URL 缓存；url 变化时重置状态）
 private struct OPDSCoverImage: View {
     @Environment(\.theme) private var theme
     let urlString: String?
+    /// 目录根地址：仅当封面与根同源时附加认证
+    var catalogRootURL: String? = nil
     var username: String?
     var password: String?
 
     @State private var image: UIImage?
     @State private var failed = false
+    @State private var loadedURL: String?
 
     var body: some View {
         Group {
-            if let image {
+            if let image, loadedURL == urlString {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
-            } else if failed || urlString == nil {
+            } else if failed || urlString == nil || urlString?.isEmpty == true {
                 ZStack {
                     LinearGradient(
                         colors: [theme.card, theme.card.opacity(0.7)],
@@ -553,40 +560,75 @@ private struct OPDSCoverImage: View {
     }
 
     private func load() async {
-        guard let urlString, let url = URL(string: urlString) else {
+        let target = urlString
+        image = nil
+        failed = false
+        loadedURL = nil
+
+        guard let urlString, !urlString.isEmpty, let url = URL(string: urlString) else {
             failed = true
             return
         }
         if let cached = OPDSCoverCache.image(for: urlString) {
+            // 任务可能被取消/切换，只在仍指向同一 URL 时写入
+            guard target == self.urlString else { return }
             image = cached
+            loadedURL = urlString
             failed = false
             return
         }
-        failed = false
-        image = nil
+
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
-        if let username, !username.isEmpty {
-            let userPass = "\(username):\(password ?? "")"
-            if let data = userPass.data(using: .utf8) {
-                request.setValue("Basic \(data.base64EncodedString())", forHTTPHeaderField: "Authorization")
+        // 仅同源才带 Basic（与 O0 一致）
+        if shouldAttachCredentials(cover: url) {
+            if let username, !username.isEmpty {
+                let userPass = "\(username):\(password ?? "")"
+                if let data = userPass.data(using: .utf8) {
+                    request.setValue("Basic \(data.base64EncodedString())", forHTTPHeaderField: "Authorization")
+                }
             }
         }
         do {
-            let (data, response) = try await LimitedURLSession.data(for: request, limit: ResponseSizeLimit.opdsDownload, allowPrivateRedirect: true)
+            let (data, response) = try await LimitedURLSession.data(
+                for: request,
+                limit: ResponseSizeLimit.opdsDownload,
+                allowPrivateRedirect: true
+            )
+            guard target == self.urlString else { return }
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                 failed = true
                 return
             }
             if let ui = UIImage(data: data) {
                 image = ui
+                loadedURL = urlString
                 OPDSCoverCache.store(ui, for: urlString)
             } else {
                 failed = true
             }
         } catch {
+            guard target == self.urlString else { return }
             failed = true
         }
+    }
+
+    private func shouldAttachCredentials(cover: URL) -> Bool {
+        guard let rootStr = catalogRootURL, let root = URL(string: rootStr) else {
+            // 无根地址时保持旧行为：有账号就带（兼容）
+            return username?.isEmpty == false
+        }
+        let cScheme = (cover.scheme ?? "").lowercased()
+        let rScheme = (root.scheme ?? "").lowercased()
+        let cHost = (cover.host ?? "").lowercased()
+        let rHost = (root.host ?? "").lowercased()
+        let cPort = cover.port ?? defaultPort(cScheme)
+        let rPort = root.port ?? defaultPort(rScheme)
+        return cScheme == rScheme && cHost == rHost && cPort == rPort
+    }
+
+    private func defaultPort(_ scheme: String) -> Int {
+        scheme == "https" ? 443 : 80
     }
 }
 

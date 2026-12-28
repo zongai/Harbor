@@ -1,7 +1,9 @@
 import Foundation
 import UIKit
+import CryptoKit
 
-/// O4：封面内存 + 磁盘缓存（按 URL 哈希隔离，内存条目上限）。
+/// O4：封面内存 + 磁盘缓存。
+/// 磁盘键必须对**完整 URL** 做哈希：仅取 URL 前缀会导致 Calibre `/opds/cover/…` 互相覆盖。
 enum OPDSCoverCache {
     private static let memory: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
@@ -13,21 +15,24 @@ enum OPDSCoverCache {
     private static var diskDir: URL {
         let root = AppStorageEnvironment.fileRoot
             .appendingPathComponent("Caches", isDirectory: true)
-            .appendingPathComponent("OPDSCovers", isDirectory: true)
+            .appendingPathComponent("OPDSCovers_v2", isDirectory: true)
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         return root
     }
 
+    /// 完整 URL 的 SHA-256 hex（避免长公共前缀碰撞）
+    private static func cacheKey(for urlString: String) -> String {
+        let digest = SHA256.hash(data: Data(urlString.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
     private static func diskURL(for urlString: String) -> URL {
-        let name = urlString.data(using: .utf8).map { data in
-            data.map { String(format: "%02x", $0) }.joined()
-        } ?? "unknown"
-        let short = String(name.prefix(64))
-        return diskDir.appendingPathComponent(short + ".img")
+        diskDir.appendingPathComponent(cacheKey(for: urlString) + ".img")
     }
 
     static func image(for urlString: String) -> UIImage? {
-        if let mem = memory.object(forKey: urlString as NSString) {
+        let key = cacheKey(for: urlString)
+        if let mem = memory.object(forKey: key as NSString) {
             return mem
         }
         let file = diskURL(for: urlString)
@@ -35,22 +40,22 @@ enum OPDSCoverCache {
               let ui = UIImage(data: data) else {
             return nil
         }
-        storeMemory(ui, for: urlString)
+        storeMemory(ui, key: key)
         return ui
     }
 
     static func store(_ image: UIImage, for urlString: String) {
-        storeMemory(image, for: urlString)
+        let key = cacheKey(for: urlString)
+        storeMemory(image, key: key)
         let file = diskURL(for: urlString)
-        // 简单 JPEG 落盘，单张体积由下载层限额约束
         if let data = image.jpegData(compressionQuality: 0.82) {
             try? data.write(to: file, options: [.atomic])
         }
     }
 
-    private static func storeMemory(_ image: UIImage, for urlString: String) {
+    private static func storeMemory(_ image: UIImage, key: String) {
         let cost = Int(image.size.width * image.size.height * 4)
-        memory.setObject(image, forKey: urlString as NSString, cost: cost)
+        memory.setObject(image, forKey: key as NSString, cost: cost)
     }
 
     /// 清空磁盘封面缓存（设置里可调用）
