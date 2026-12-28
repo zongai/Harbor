@@ -550,6 +550,21 @@ struct ReadiumPrototypeView: View {
                 }
                 .disabled(extractPreview.isEmpty || isTranslatingPreview)
                 Button {
+                    Task { await translateVisibleChapter() }
+                } label: {
+                    if isTranslatingChapter {
+                        ProgressView()
+                    } else {
+                        Text("翻译当前章节（正式管线）")
+                    }
+                }
+                .disabled(isTranslatingChapter || publication == nil)
+                if !chapterTranslationStatus.isEmpty {
+                    Text(chapterTranslationStatus)
+                        .font(AppTypography.caption())
+                        .foregroundStyle(theme.muted)
+                }
+                Button {
                     speakExtractPreview()
                 } label: {
                     Text(isSpeakingPreview ? "停止朗读预览" : "朗读提取预览（系统 TTS）")
