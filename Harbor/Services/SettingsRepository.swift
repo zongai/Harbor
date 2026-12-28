@@ -210,8 +210,117 @@ struct PersistedAppSettings: Codable {
     var readerParagraphSpacing: Double = 0.55
     var readerFirstLineIndentEm: Double = 2.0
     var iCloudSyncEnabled: Bool = true
+
+    enum CodingKeys: String, CodingKey {
+        case fontSize, listTitleFontSize, listSummaryFontSize, readerTitleFontSize, aiSummaryFontSize
+        case feedTitleFontSize, groupTitleFontSize, titleDisplayMode, defaultTranslationEngine
+        case translationEngineChain, showReadArticles, showUnreadCount, translationPrompt
+        case translationRefinementPrompt, summaryPrompt, explainPrompt, readRetentionDays, fullContentCacheDays
+        case wifiPrefetchFullContent, wifiPrefetchMaxArticles, wifiPrefetchUnreadOnly
+        case fullContentURLPrefixEnabled, fullContentURLPrefix, fullContentURLPrefixes
+        case googlebotFullContentFallbackEnabled, globalSummaryPresetID, summaryPromptPresets
+        case smartInterestFilterEnabled, autoMarkLowInterestRead, lowInterestThreshold, sortByInterestScore
+        case modelRoutingEnabled, modelRoutingShortLimit, interestWeights, ttsVoice, ttsRate
+        case colorThemeRaw, appearanceModeRaw, appFontFamilyRaw, feedSortModeRaw
+        case targetLanguage, translationConcurrency, verifyTranslationLanguage
+        case microsoftTranslateRegion, lingvaCustomBase, aiOutputLanguage, aiProviders
+        case defaultSummaryProviderID, defaultTranslationProviderID, defaultExplainProviderID
+        case aiBlacklistTerms, articleBlacklistTerms, aiBlacklistFallbackProviderID, defaultChatProviderID
+        case bookDefaultReadingMode, bookTTSRate, bookAutoLanguageVoice, bookLayoutMode
+        case readerLineHeight, readerParagraphSpacing, readerFirstLineIndentEm, iCloudSyncEnabled
+        // legacy aliases
+        case colorTheme, appearanceMode, appFontFamily, feedSortMode
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 17
+        listTitleFontSize = try c.decodeIfPresent(Double.self, forKey: .listTitleFontSize) ?? 18
+        listSummaryFontSize = try c.decodeIfPresent(Double.self, forKey: .listSummaryFontSize) ?? 15
+        readerTitleFontSize = try c.decodeIfPresent(Double.self, forKey: .readerTitleFontSize) ?? 24
+        aiSummaryFontSize = try c.decodeIfPresent(Double.self, forKey: .aiSummaryFontSize) ?? 22
+        feedTitleFontSize = try c.decodeIfPresent(Double.self, forKey: .feedTitleFontSize) ?? 17
+        groupTitleFontSize = try c.decodeIfPresent(Double.self, forKey: .groupTitleFontSize) ?? 13
+        titleDisplayMode = try c.decodeIfPresent(TitleDisplayMode.self, forKey: .titleDisplayMode) ?? .original
+        defaultTranslationEngine = try c.decodeIfPresent(TranslationEngine.self, forKey: .defaultTranslationEngine) ?? .google
+        translationEngineChain = try c.decodeIfPresent([TranslationEngine].self, forKey: .translationEngineChain) ?? TranslationEngine.allCases
+        showReadArticles = try c.decodeIfPresent(Bool.self, forKey: .showReadArticles) ?? false
+        showUnreadCount = try c.decodeIfPresent(Bool.self, forKey: .showUnreadCount) ?? true
+        translationPrompt = try c.decodeIfPresent(String.self, forKey: .translationPrompt) ?? AppStore.defaultTranslationPrompt
+        translationRefinementPrompt = try c.decodeIfPresent(String.self, forKey: .translationRefinementPrompt) ?? AppStore.defaultTranslationRefinementPrompt
+        summaryPrompt = try c.decodeIfPresent(String.self, forKey: .summaryPrompt) ?? AppStore.defaultSummaryPrompt
+        explainPrompt = try c.decodeIfPresent(String.self, forKey: .explainPrompt) ?? AppStore.defaultExplainPrompt
+        readRetentionDays = try c.decodeIfPresent(Int.self, forKey: .readRetentionDays) ?? 7
+        fullContentCacheDays = try c.decodeIfPresent(Int.self, forKey: .fullContentCacheDays) ?? 30
+        wifiPrefetchFullContent = try c.decodeIfPresent(Bool.self, forKey: .wifiPrefetchFullContent) ?? true
+        wifiPrefetchMaxArticles = try c.decodeIfPresent(Int.self, forKey: .wifiPrefetchMaxArticles) ?? 30
+        wifiPrefetchUnreadOnly = try c.decodeIfPresent(Bool.self, forKey: .wifiPrefetchUnreadOnly) ?? true
+        fullContentURLPrefixEnabled = try c.decodeIfPresent(Bool.self, forKey: .fullContentURLPrefixEnabled) ?? false
+        fullContentURLPrefix = try c.decodeIfPresent(String.self, forKey: .fullContentURLPrefix) ?? ""
+        fullContentURLPrefixes = try c.decodeIfPresent([FullContentURLPrefixEntry].self, forKey: .fullContentURLPrefixes) ?? []
+        googlebotFullContentFallbackEnabled = try c.decodeIfPresent(Bool.self, forKey: .googlebotFullContentFallbackEnabled) ?? false
+        globalSummaryPresetID = try c.decodeIfPresent(String.self, forKey: .globalSummaryPresetID) ?? SummaryPromptPreset.standardID
+        summaryPromptPresets = try c.decodeIfPresent([SummaryPromptPreset].self, forKey: .summaryPromptPresets) ?? SummaryPromptPreset.builtInDefaults
+        smartInterestFilterEnabled = try c.decodeIfPresent(Bool.self, forKey: .smartInterestFilterEnabled) ?? false
+        autoMarkLowInterestRead = try c.decodeIfPresent(Bool.self, forKey: .autoMarkLowInterestRead) ?? false
+        lowInterestThreshold = try c.decodeIfPresent(Double.self, forKey: .lowInterestThreshold) ?? 0.35
+        sortByInterestScore = try c.decodeIfPresent(Bool.self, forKey: .sortByInterestScore) ?? false
+        modelRoutingEnabled = try c.decodeIfPresent(Bool.self, forKey: .modelRoutingEnabled) ?? false
+        modelRoutingShortLimit = try c.decodeIfPresent(Int.self, forKey: .modelRoutingShortLimit) ?? 600
+        interestWeights = try c.decodeIfPresent([String: Double].self, forKey: .interestWeights) ?? [:]
+        ttsVoice = try c.decodeIfPresent(String.self, forKey: .ttsVoice) ?? ""
+        ttsRate = try c.decodeIfPresent(Double.self, forKey: .ttsRate) ?? 1.2
+        colorThemeRaw = try c.decodeIfPresent(String.self, forKey: .colorThemeRaw)
+            ?? c.decodeIfPresent(String.self, forKey: .colorTheme)
+            ?? ""
+        appearanceModeRaw = try c.decodeIfPresent(String.self, forKey: .appearanceModeRaw)
+            ?? c.decodeIfPresent(String.self, forKey: .appearanceMode)
+            ?? ""
+        appFontFamilyRaw = try c.decodeIfPresent(String.self, forKey: .appFontFamilyRaw)
+            ?? c.decodeIfPresent(String.self, forKey: .appFontFamily)
+            ?? ""
+        feedSortModeRaw = try c.decodeIfPresent(String.self, forKey: .feedSortModeRaw)
+            ?? c.decodeIfPresent(String.self, forKey: .feedSortMode)
+            ?? ""
+        targetLanguage = try c.decodeIfPresent(AppLanguage.self, forKey: .targetLanguage) ?? .zhHans
+        translationConcurrency = try c.decodeIfPresent(Int.self, forKey: .translationConcurrency) ?? 0
+        verifyTranslationLanguage = try c.decodeIfPresent(Bool.self, forKey: .verifyTranslationLanguage) ?? true
+        microsoftTranslateRegion = try c.decodeIfPresent(String.self, forKey: .microsoftTranslateRegion) ?? "global"
+        lingvaCustomBase = try c.decodeIfPresent(String.self, forKey: .lingvaCustomBase) ?? ""
+        aiOutputLanguage = try c.decodeIfPresent(AppLanguage.self, forKey: .aiOutputLanguage) ?? .zhHans
+        // 单条失败不拖垮整包
+        if let arr = try c.decodeIfPresent([LenientAIProviderBox].self, forKey: .aiProviders) {
+            aiProviders = arr.compactMap(\.value)
+        } else {
+            aiProviders = []
+        }
+        defaultSummaryProviderID = try c.decodeIfPresent(UUID.self, forKey: .defaultSummaryProviderID)
+        defaultTranslationProviderID = try c.decodeIfPresent(UUID.self, forKey: .defaultTranslationProviderID)
+        defaultExplainProviderID = try c.decodeIfPresent(UUID.self, forKey: .defaultExplainProviderID)
+        aiBlacklistTerms = try c.decodeIfPresent([String].self, forKey: .aiBlacklistTerms) ?? []
+        articleBlacklistTerms = try c.decodeIfPresent([String].self, forKey: .articleBlacklistTerms) ?? []
+        aiBlacklistFallbackProviderID = try c.decodeIfPresent(UUID.self, forKey: .aiBlacklistFallbackProviderID)
+        defaultChatProviderID = try c.decodeIfPresent(UUID.self, forKey: .defaultChatProviderID)
+        bookDefaultReadingMode = try c.decodeIfPresent(String.self, forKey: .bookDefaultReadingMode) ?? "original"
+        bookTTSRate = try c.decodeIfPresent(Double.self, forKey: .bookTTSRate) ?? 1.0
+        bookAutoLanguageVoice = try c.decodeIfPresent(Bool.self, forKey: .bookAutoLanguageVoice) ?? true
+        bookLayoutMode = try c.decodeIfPresent(String.self, forKey: .bookLayoutMode) ?? "scroll"
+        readerLineHeight = try c.decodeIfPresent(Double.self, forKey: .readerLineHeight) ?? 1.55
+        readerParagraphSpacing = try c.decodeIfPresent(Double.self, forKey: .readerParagraphSpacing) ?? 0.55
+        readerFirstLineIndentEm = try c.decodeIfPresent(Double.self, forKey: .readerFirstLineIndentEm) ?? 2.0
+        iCloudSyncEnabled = try c.decodeIfPresent(Bool.self, forKey: .iCloudSyncEnabled) ?? true
+    }
 }
 
+/// 解码失败的 AIProvider 跳过，避免整包导入失败。
+private struct LenientAIProviderBox: Decodable {
+    let value: AIProvider?
+    init(from decoder: Decoder) throws {
+        value = try? AIProvider(from: decoder)
+    }
+}
 
 enum SettingsRepository {
     static func save(_ s: PersistedAppSettings) {

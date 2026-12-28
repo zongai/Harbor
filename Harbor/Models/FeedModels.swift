@@ -724,9 +724,10 @@ struct AIProvider: Identifiable, Codable, Hashable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
-        name = try c.decode(String.self, forKey: .name)
-        baseURL = try c.decode(String.self, forKey: .baseURL)
-        model = try c.decode(String.self, forKey: .model)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        baseURL = try c.decodeIfPresent(String.self, forKey: .baseURL) ?? ""
+        model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
+        if name.isEmpty { name = "AI Provider" }
         models = try c.decodeIfPresent([String].self, forKey: .models) ?? []
         economyModel = try c.decodeIfPresent(String.self, forKey: .economyModel) ?? ""
         kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "openai"

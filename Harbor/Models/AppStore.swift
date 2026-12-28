@@ -762,7 +762,248 @@ class AppStore: AIService.Runtime {
         /// 折叠的分组名（跨设备用名而非 UUID）
         var collapsedGroupNames: [String]?
         var isUngroupedCollapsed: Bool?
+
+        enum CodingKeys: String, CodingKey {
+            case version, settings
+            case fontSize, listTitleFontSize, listSummaryFontSize, readerTitleFontSize, aiSummaryFontSize
+            case feedTitleFontSize, groupTitleFontSize, titleDisplayMode, defaultTranslationEngine
+            case showReadArticles, showUnreadCount, translationPrompt, summaryPrompt, explainPrompt
+            case readRetentionDays, fullContentCacheDays, fullContentURLPrefixEnabled, fullContentURLPrefix
+            case googlebotFullContentFallbackEnabled, feedSortMode, appFontFamily, targetLanguage, aiOutputLanguage
+            case translationEngineChain, translationConcurrency, verifyTranslationLanguage
+            case microsoftTranslateRegion, lingvaCustomBase, globalSummaryPresetID, summaryPromptPresets
+            case smartInterestFilterEnabled, autoMarkLowInterestRead, lowInterestThreshold, sortByInterestScore
+            case modelRoutingEnabled, modelRoutingShortLimit, interestWeights, defaultChatProviderID
+            case ttsVoice, ttsRate, colorTheme, appearanceMode, aiBlacklistTerms, articleBlacklistTerms
+            case defaultSummaryProviderID, defaultTranslationProviderID, defaultExplainProviderID
+            case aiBlacklistFallbackProviderID, aiProviders, translationKeys, aiKeys
+            case bookDefaultReadingMode, bookTTSRate, bookAutoLanguageVoice
+            case opdsCatalogs, books, bookTTSPositions, groups, feeds, collapsedGroupNames, isUngroupedCollapsed
+        }
+
+        init(
+            version: Int,
+            settings: PersistedAppSettings? = nil,
+            fontSize: Double = 17,
+            listTitleFontSize: Double = 17,
+            listSummaryFontSize: Double = 14,
+            readerTitleFontSize: Double = 22,
+            aiSummaryFontSize: Double = 16,
+            feedTitleFontSize: Double = 17,
+            groupTitleFontSize: Double = 15,
+            titleDisplayMode: String = "original",
+            defaultTranslationEngine: String = "google",
+            showReadArticles: Bool = true,
+            showUnreadCount: Bool? = nil,
+            translationPrompt: String = "",
+            summaryPrompt: String = "",
+            explainPrompt: String = "",
+            readRetentionDays: Int = 7,
+            fullContentCacheDays: Int = 7,
+            fullContentURLPrefixEnabled: Bool? = nil,
+            fullContentURLPrefix: String? = nil,
+            googlebotFullContentFallbackEnabled: Bool? = nil,
+            feedSortMode: String? = nil,
+            appFontFamily: String? = nil,
+            targetLanguage: String? = nil,
+            aiOutputLanguage: String? = nil,
+            translationEngineChain: [String]? = nil,
+            translationConcurrency: Int? = nil,
+            verifyTranslationLanguage: Bool? = nil,
+            microsoftTranslateRegion: String? = nil,
+            lingvaCustomBase: String? = nil,
+            globalSummaryPresetID: String? = nil,
+            summaryPromptPresets: [SummaryPromptPreset]? = nil,
+            smartInterestFilterEnabled: Bool? = nil,
+            autoMarkLowInterestRead: Bool? = nil,
+            lowInterestThreshold: Double? = nil,
+            sortByInterestScore: Bool? = nil,
+            modelRoutingEnabled: Bool? = nil,
+            modelRoutingShortLimit: Int? = nil,
+            interestWeights: [String: Double]? = nil,
+            defaultChatProviderID: UUID? = nil,
+            ttsVoice: String = "",
+            ttsRate: Double? = nil,
+            colorTheme: String = "system",
+            appearanceMode: String? = nil,
+            aiBlacklistTerms: [String] = [],
+            articleBlacklistTerms: [String] = [],
+            defaultSummaryProviderID: UUID? = nil,
+            defaultTranslationProviderID: UUID? = nil,
+            defaultExplainProviderID: UUID? = nil,
+            aiBlacklistFallbackProviderID: UUID? = nil,
+            aiProviders: [AIProvider] = [],
+            translationKeys: [String: String]? = nil,
+            aiKeys: [String: String]? = nil,
+            bookDefaultReadingMode: String? = nil,
+            bookTTSRate: Double? = nil,
+            bookAutoLanguageVoice: Bool? = nil,
+            opdsCatalogs: [OPDSCatalogExportItem]? = nil,
+            books: [Book]? = nil,
+            bookTTSPositions: [BookTTSPositionStore.Position]? = nil,
+            groups: [GroupSettingsSnapshot]? = nil,
+            feeds: [FeedSettingsSnapshot]? = nil,
+            collapsedGroupNames: [String]? = nil,
+            isUngroupedCollapsed: Bool? = nil
+        ) {
+            self.version = version
+            self.settings = settings
+            self.fontSize = fontSize
+            self.listTitleFontSize = listTitleFontSize
+            self.listSummaryFontSize = listSummaryFontSize
+            self.readerTitleFontSize = readerTitleFontSize
+            self.aiSummaryFontSize = aiSummaryFontSize
+            self.feedTitleFontSize = feedTitleFontSize
+            self.groupTitleFontSize = groupTitleFontSize
+            self.titleDisplayMode = titleDisplayMode
+            self.defaultTranslationEngine = defaultTranslationEngine
+            self.showReadArticles = showReadArticles
+            self.showUnreadCount = showUnreadCount
+            self.translationPrompt = translationPrompt
+            self.summaryPrompt = summaryPrompt
+            self.explainPrompt = explainPrompt
+            self.readRetentionDays = readRetentionDays
+            self.fullContentCacheDays = fullContentCacheDays
+            self.fullContentURLPrefixEnabled = fullContentURLPrefixEnabled
+            self.fullContentURLPrefix = fullContentURLPrefix
+            self.googlebotFullContentFallbackEnabled = googlebotFullContentFallbackEnabled
+            self.feedSortMode = feedSortMode
+            self.appFontFamily = appFontFamily
+            self.targetLanguage = targetLanguage
+            self.aiOutputLanguage = aiOutputLanguage
+            self.translationEngineChain = translationEngineChain
+            self.translationConcurrency = translationConcurrency
+            self.verifyTranslationLanguage = verifyTranslationLanguage
+            self.microsoftTranslateRegion = microsoftTranslateRegion
+            self.lingvaCustomBase = lingvaCustomBase
+            self.globalSummaryPresetID = globalSummaryPresetID
+            self.summaryPromptPresets = summaryPromptPresets
+            self.smartInterestFilterEnabled = smartInterestFilterEnabled
+            self.autoMarkLowInterestRead = autoMarkLowInterestRead
+            self.lowInterestThreshold = lowInterestThreshold
+            self.sortByInterestScore = sortByInterestScore
+            self.modelRoutingEnabled = modelRoutingEnabled
+            self.modelRoutingShortLimit = modelRoutingShortLimit
+            self.interestWeights = interestWeights
+            self.defaultChatProviderID = defaultChatProviderID
+            self.ttsVoice = ttsVoice
+            self.ttsRate = ttsRate
+            self.colorTheme = colorTheme
+            self.appearanceMode = appearanceMode
+            self.aiBlacklistTerms = aiBlacklistTerms
+            self.articleBlacklistTerms = articleBlacklistTerms
+            self.defaultSummaryProviderID = defaultSummaryProviderID
+            self.defaultTranslationProviderID = defaultTranslationProviderID
+            self.defaultExplainProviderID = defaultExplainProviderID
+            self.aiBlacklistFallbackProviderID = aiBlacklistFallbackProviderID
+            self.aiProviders = aiProviders
+            self.translationKeys = translationKeys
+            self.aiKeys = aiKeys
+            self.bookDefaultReadingMode = bookDefaultReadingMode
+            self.bookTTSRate = bookTTSRate
+            self.bookAutoLanguageVoice = bookAutoLanguageVoice
+            self.opdsCatalogs = opdsCatalogs
+            self.books = books
+            self.bookTTSPositions = bookTTSPositions
+            self.groups = groups
+            self.feeds = feeds
+            self.collapsedGroupNames = collapsedGroupNames
+            self.isUngroupedCollapsed = isUngroupedCollapsed
+        }
+
+        /// 旧备份缺字段、嵌套部分损坏时尽量导入能识别的部分。
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+            settings = try? c.decodeIfPresent(PersistedAppSettings.self, forKey: .settings)
+            fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 17
+            listTitleFontSize = try c.decodeIfPresent(Double.self, forKey: .listTitleFontSize) ?? fontSize
+            listSummaryFontSize = try c.decodeIfPresent(Double.self, forKey: .listSummaryFontSize) ?? 14
+            readerTitleFontSize = try c.decodeIfPresent(Double.self, forKey: .readerTitleFontSize) ?? 22
+            aiSummaryFontSize = try c.decodeIfPresent(Double.self, forKey: .aiSummaryFontSize) ?? 16
+            feedTitleFontSize = try c.decodeIfPresent(Double.self, forKey: .feedTitleFontSize) ?? 17
+            groupTitleFontSize = try c.decodeIfPresent(Double.self, forKey: .groupTitleFontSize) ?? 15
+            titleDisplayMode = try c.decodeIfPresent(String.self, forKey: .titleDisplayMode) ?? "original"
+            defaultTranslationEngine = try c.decodeIfPresent(String.self, forKey: .defaultTranslationEngine) ?? "google"
+            showReadArticles = try c.decodeIfPresent(Bool.self, forKey: .showReadArticles) ?? true
+            showUnreadCount = try c.decodeIfPresent(Bool.self, forKey: .showUnreadCount)
+            translationPrompt = try c.decodeIfPresent(String.self, forKey: .translationPrompt) ?? ""
+            summaryPrompt = try c.decodeIfPresent(String.self, forKey: .summaryPrompt) ?? ""
+            explainPrompt = try c.decodeIfPresent(String.self, forKey: .explainPrompt) ?? ""
+            readRetentionDays = try c.decodeIfPresent(Int.self, forKey: .readRetentionDays) ?? 7
+            fullContentCacheDays = try c.decodeIfPresent(Int.self, forKey: .fullContentCacheDays) ?? 7
+            fullContentURLPrefixEnabled = try c.decodeIfPresent(Bool.self, forKey: .fullContentURLPrefixEnabled)
+            fullContentURLPrefix = try c.decodeIfPresent(String.self, forKey: .fullContentURLPrefix)
+            googlebotFullContentFallbackEnabled = try c.decodeIfPresent(Bool.self, forKey: .googlebotFullContentFallbackEnabled)
+            feedSortMode = try c.decodeIfPresent(String.self, forKey: .feedSortMode)
+            appFontFamily = try c.decodeIfPresent(String.self, forKey: .appFontFamily)
+            targetLanguage = try c.decodeIfPresent(String.self, forKey: .targetLanguage)
+            aiOutputLanguage = try c.decodeIfPresent(String.self, forKey: .aiOutputLanguage)
+            translationEngineChain = try c.decodeIfPresent([String].self, forKey: .translationEngineChain)
+            translationConcurrency = try c.decodeIfPresent(Int.self, forKey: .translationConcurrency)
+            verifyTranslationLanguage = try c.decodeIfPresent(Bool.self, forKey: .verifyTranslationLanguage)
+            microsoftTranslateRegion = try c.decodeIfPresent(String.self, forKey: .microsoftTranslateRegion)
+            lingvaCustomBase = try c.decodeIfPresent(String.self, forKey: .lingvaCustomBase)
+            globalSummaryPresetID = try c.decodeIfPresent(String.self, forKey: .globalSummaryPresetID)
+            summaryPromptPresets = try? c.decodeIfPresent([SummaryPromptPreset].self, forKey: .summaryPromptPresets)
+            smartInterestFilterEnabled = try c.decodeIfPresent(Bool.self, forKey: .smartInterestFilterEnabled)
+            autoMarkLowInterestRead = try c.decodeIfPresent(Bool.self, forKey: .autoMarkLowInterestRead)
+            lowInterestThreshold = try c.decodeIfPresent(Double.self, forKey: .lowInterestThreshold)
+            sortByInterestScore = try c.decodeIfPresent(Bool.self, forKey: .sortByInterestScore)
+            modelRoutingEnabled = try c.decodeIfPresent(Bool.self, forKey: .modelRoutingEnabled)
+            modelRoutingShortLimit = try c.decodeIfPresent(Int.self, forKey: .modelRoutingShortLimit)
+            interestWeights = try c.decodeIfPresent([String: Double].self, forKey: .interestWeights)
+            defaultChatProviderID = try c.decodeIfPresent(UUID.self, forKey: .defaultChatProviderID)
+            ttsVoice = try c.decodeIfPresent(String.self, forKey: .ttsVoice) ?? ""
+            ttsRate = try c.decodeIfPresent(Double.self, forKey: .ttsRate)
+            colorTheme = try c.decodeIfPresent(String.self, forKey: .colorTheme) ?? "system"
+            appearanceMode = try c.decodeIfPresent(String.self, forKey: .appearanceMode)
+            aiBlacklistTerms = try c.decodeIfPresent([String].self, forKey: .aiBlacklistTerms) ?? []
+            articleBlacklistTerms = try c.decodeIfPresent([String].self, forKey: .articleBlacklistTerms) ?? []
+            defaultSummaryProviderID = try c.decodeIfPresent(UUID.self, forKey: .defaultSummaryProviderID)
+            defaultTranslationProviderID = try c.decodeIfPresent(UUID.self, forKey: .defaultTranslationProviderID)
+            defaultExplainProviderID = try c.decodeIfPresent(UUID.self, forKey: .defaultExplainProviderID)
+            aiBlacklistFallbackProviderID = try c.decodeIfPresent(UUID.self, forKey: .aiBlacklistFallbackProviderID)
+            if let boxes = try? c.decodeIfPresent([LenientExportAIProvider].self, forKey: .aiProviders) {
+                aiProviders = (boxes ?? []).compactMap(\.value)
+            } else {
+                aiProviders = []
+            }
+            translationKeys = try c.decodeIfPresent([String: String].self, forKey: .translationKeys)
+            aiKeys = try c.decodeIfPresent([String: String].self, forKey: .aiKeys)
+            bookDefaultReadingMode = try c.decodeIfPresent(String.self, forKey: .bookDefaultReadingMode)
+            bookTTSRate = try c.decodeIfPresent(Double.self, forKey: .bookTTSRate)
+            bookAutoLanguageVoice = try c.decodeIfPresent(Bool.self, forKey: .bookAutoLanguageVoice)
+            opdsCatalogs = try? c.decodeIfPresent([OPDSCatalogExportItem].self, forKey: .opdsCatalogs)
+            if let boxes = try? c.decodeIfPresent([LenientExportBook].self, forKey: .books) {
+                books = (boxes ?? []).compactMap(\.value)
+            } else {
+                books = nil
+            }
+            bookTTSPositions = try? c.decodeIfPresent([BookTTSPositionStore.Position].self, forKey: .bookTTSPositions)
+            groups = try? c.decodeIfPresent([GroupSettingsSnapshot].self, forKey: .groups)
+            feeds = try? c.decodeIfPresent([FeedSettingsSnapshot].self, forKey: .feeds)
+            collapsedGroupNames = try c.decodeIfPresent([String].self, forKey: .collapsedGroupNames)
+            isUngroupedCollapsed = try c.decodeIfPresent(Bool.self, forKey: .isUngroupedCollapsed)
+        }
     }
+
+    /// 单条 Provider 损坏时跳过
+    private struct LenientExportAIProvider: Decodable {
+        let value: AIProvider?
+        init(from decoder: Decoder) throws {
+            value = try? AIProvider(from: decoder)
+        }
+    }
+
+    /// 单本书损坏时跳过
+    private struct LenientExportBook: Decodable {
+        let value: Book?
+        init(from decoder: Decoder) throws {
+            value = try? Book(from: decoder)
+        }
+    }
+
 
     func exportSettingsJSON(includeSecrets: Bool = false) throws -> Data {
         try settingsIOCoordinator.exportSettingsJSON(includeSecrets: includeSecrets)

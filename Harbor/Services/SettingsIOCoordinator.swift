@@ -115,16 +115,16 @@ final class SettingsIOCoordinator {
         if data.count >= 3, data[0] == 0xEF, data[1] == 0xBB, data[2] == 0xBF {
             data = data.dropFirst(3)
         }
-        // 旧备份缺少后来新增的必填字段时，补默认值再解码
+        // 旧备份缺少字段 / 类型略有差异时尽量兼容
         data = Self.lenientSettingsExportData(data)
         let payload: AppStore.SettingsExportPayload
         do {
-            payload = try JSONDecoder().decode(AppStore.SettingsExportPayload.self, from: data)
+            payload = try Self.decodeSettingsExportPayload(data)
         } catch {
             throw NSError(
                 domain: "HarborSettingsImport",
                 code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "备份格式无法解析（可能不是 Harbor 设置 JSON，或文件损坏）：\(error.localizedDescription)"]
+                userInfo: [NSLocalizedDescriptionKey: "备份格式无法解析（请确认是 Harbor「导出设置」生成的 JSON；若仍失败请反馈版本）：\(error.localizedDescription)"]
             )
         }
         // v6+：整包偏好快照优先（覆盖所有已注册设置，含日后新增字段）
@@ -183,9 +183,15 @@ final class SettingsIOCoordinator {
 
     /// 为旧版设置备份补齐缺失的必填键，避免 Codable 因缺字段整体失败。
     private static func lenientSettingsExportData(_ data: Data) -> Data {
-        guard var patched = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+        guard var root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             return data
         }
+        // 纯 PersistedAppSettings 快照（无 version）：包一层
+        if root["version"] == nil, root["fontSize"] != nil, root["settings"] == nil,
+           root["feeds"] == nil, root["aiProviders"] == nil {
+            root = ["version": 1, "settings": root]
+        }
+        var patched = root
         let defaults: [String: Any] = [
             "version": 1,
             "fontSize": 17.0,
@@ -212,6 +218,13 @@ final class SettingsIOCoordinator {
         for (k, v) in defaults where patched[k] == nil {
             patched[k] = v
         }
+        // Int → Double（旧备份字号有时是整数）
+        for key in ["fontSize", "listTitleFontSize", "listSummaryFontSize", "readerTitleFontSize",
+                    "aiSummaryFontSize", "feedTitleFontSize", "groupTitleFontSize", "ttsRate", "bookTTSRate"] {
+            if let i = patched[key] as? Int {
+                patched[key] = Double(i)
+            }
+        }
         if !(patched["aiProviders"] is [Any]) {
             patched["aiProviders"] = []
         }
@@ -220,6 +233,17 @@ final class SettingsIOCoordinator {
         }
         if !(patched["articleBlacklistTerms"] is [Any]) {
             patched["articleBlacklistTerms"] = []
+        }
+        // 嵌套 settings 同样做数字修正
+        if var settings = patched["settings"] as? [String: Any] {
+            for key in ["fontSize", "listTitleFontSize", "listSummaryFontSize", "readerTitleFontSize",
+                        "aiSummaryFontSize", "feedTitleFontSize", "groupTitleFontSize", "ttsRate",
+                        "bookTTSRate", "readerLineHeight", "readerParagraphSpacing", "readerFirstLineIndentEm"] {
+                if let i = settings[key] as? Int {
+                    settings[key] = Double(i)
+                }
+            }
+            patched["settings"] = settings
         }
         return (try? JSONSerialization.data(withJSONObject: patched)) ?? data
     }
