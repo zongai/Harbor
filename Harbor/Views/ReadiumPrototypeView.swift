@@ -39,6 +39,8 @@ struct ReadiumPrototypeView: View {
     @State private var translationPreview: String = ""
     @State private var isSpeakingPreview: Bool = false
     @State private var speechSynthesizer = AVSpeechSynthesizer()
+    @State private var bookTTS = BookTTSController()
+    @State private var ttsMode: BookReadingMode = .original
     @State private var goToLink: ReadiumShared.Link?
     @State private var goToLocator: Locator?
     @State private var lastLocatorJSON: String = ""
@@ -396,6 +398,12 @@ struct ReadiumPrototypeView: View {
             }
         }
         .task { await open() }
+        .onDisappear {
+            bookTTS.stop()
+            if speechSynthesizer.isSpeaking {
+                speechSynthesizer.stopSpeaking(at: .immediate)
+            }
+        }
     }
 
     @ViewBuilder
@@ -652,19 +660,50 @@ struct ReadiumPrototypeView: View {
                         .font(AppTypography.caption())
                         .foregroundStyle(theme.muted)
                 }
+                Picker("朗读模式", selection: $ttsMode) {
+                    ForEach(BookReadingMode.allCases) { m in
+                        Text(m.title).tag(m)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Button {
+                    toggleEdgeTTS()
+                } label: {
+                    if bookTTS.isLoading {
+                        ProgressView()
+                    } else {
+                        Text(bookTTS.isPlaying ? "停止 Edge TTS" : "Edge TTS 朗读本章")
+                    }
+                }
+                .disabled(publication == nil && !bookTTS.isPlaying)
+                if let st = bookTTS.statusText, bookTTS.isPlaying || bookTTS.isLoading {
+                    Text(st)
+                        .font(AppTypography.caption())
+                        .foregroundStyle(theme.muted)
+                }
+                if let err = bookTTS.errorMessage, !err.isEmpty {
+                    Text(err)
+                        .font(AppTypography.caption())
+                        .foregroundStyle(.red)
+                }
+                if !bookTTS.currentSegmentText.isEmpty, bookTTS.isPlaying {
+                    Text("当前段：" + bookTTS.currentSegmentText)
+                        .font(AppTypography.caption())
+                        .foregroundStyle(theme.text)
+                        .lineLimit(4)
+                }
                 Button {
                     speakExtractPreview()
                 } label: {
-                    Text(isSpeakingPreview ? "停止朗读预览" : "朗读提取预览（系统 TTS）")
+                    Text(isSpeakingPreview ? "停止系统 TTS 预览" : "系统 TTS 预览（备用）")
                 }
-                .disabled(false)
                 if !translationPreview.isEmpty {
                     Text(translationPreview)
                         .font(AppTypography.caption())
                         .foregroundStyle(theme.text)
                         .lineLimit(12)
                 }
-                Text("默认引擎仍为经典阅读器；E5 翻译/朗读正式迁移需 K2。")
+                Text("Edge TTS 与经典引擎共用段落缓存；跟读高亮仍在完善。")
                     .font(AppTypography.caption())
                     .foregroundStyle(theme.muted)
             }
@@ -758,6 +797,86 @@ struct ReadiumPrototypeView: View {
         }
         goToLocator = loc
         progressFraction = clamped
+    }
+
+
+    /// 当前 Locator → 章节 HTML + 稳定 chapterID（与翻译共用）
+    private func resolveCurrentChapter() -> (id: UUID, href: String, html: String)? {
+        guard let publication else { return nil }
+        let href: String? = {
+            if let loc = Self.locator(from: lastLocatorJSON) {
+                return Self.hrefString(from: loc)
+            }
+            if let loc = initialLocator {
+                return Self.hrefString(from: loc)
+            }
+            return publication.readingOrder.first?.url().string
+        }()
+        guard let href, !href.isEmpty else { return nil }
+        let base = href.split(separator: "#").first.map(String.init) ?? href
+        let chapterID: UUID = {
+            if let ch = book.chapters.first(where: {
+                let h = $0.href
+                return h == base || h.hasSuffix(base) || base.hasSuffix(h)
+            }) {
+                return ch.id
+            }
+            var hasher = Hasher()
+            hasher.combine(book.id)
+            hasher.combine(base)
+            let h = hasher.finalize()
+            let bytes = withUnsafeBytes(of: h) { Data($0) }
+            var uuidBytes = [UInt8](repeating: 0, count: 16)
+            for i in 0..<min(8, bytes.count) { uuidBytes[i] = bytes[i] }
+            uuidBytes[6] = (uuidBytes[6] & 0x0F) | 0x40
+            uuidBytes[8] = (uuidBytes[8] & 0x3F) | 0x80
+            return UUID(uuid: (
+                uuidBytes[0], uuidBytes[1], uuidBytes[2], uuidBytes[3],
+                uuidBytes[4], uuidBytes[5], uuidBytes[6], uuidBytes[7],
+                uuidBytes[8], uuidBytes[9], uuidBytes[10], uuidBytes[11],
+                uuidBytes[12], uuidBytes[13], uuidBytes[14], uuidBytes[15]
+            ))
+        }()
+        let dir = BookLibrary.bookDirectory(id: book.id)
+        guard let html = EPUBParser.loadChapterHTML(bookDirectory: dir, href: base), !html.isEmpty else {
+            return nil
+        }
+        return (chapterID, base, html)
+    }
+
+    private func toggleEdgeTTS() {
+        if bookTTS.isPlaying || bookTTS.isLoading {
+            bookTTS.stop()
+            return
+        }
+        // 停掉系统 TTS 避免双开
+        if speechSynthesizer.isSpeaking {
+            speechSynthesizer.stopSpeaking(at: .immediate)
+            isSpeakingPreview = false
+        }
+        guard let resolved = resolveCurrentChapter() else {
+            bookTTS.errorMessage = "无法定位当前章节 HTML"
+            return
+        }
+        let translation = BookTranslationService.load(bookID: book.id, chapterID: resolved.id)
+        let mode = ttsMode
+        if mode != .original, translation == nil || translation?.status != .done {
+            bookTTS.errorMessage = "译文模式需先完成「翻译当前章节」"
+            return
+        }
+        bookTTS.playbackRate = store.ttsRate
+        bookTTS.continuousChapterPlay = false
+        bookTTS.toggleContent(
+            bookID: book.id,
+            chapterID: resolved.id,
+            mode: mode,
+            html: resolved.html,
+            translation: translation,
+            voice: store.ttsVoice.isEmpty ? nil : store.ttsVoice,
+            rate: store.ttsRate,
+            resumeFromSaved: true,
+            forceFromStart: false
+        )
     }
 
     private func speakExtractPreview() {
@@ -923,6 +1042,9 @@ struct ReadiumPrototypeView: View {
             initialLocator = ReadiumLocatorStore.load(bookID: book.id)
             bookmarks = BookBookmarkStore.load(bookID: book.id)
             highlights = BookHighlightStore.load(bookID: book.id)
+            if let m = BookReadingMode(rawValue: store.settings.bookDefaultReadingMode) {
+                ttsMode = m
+            }
             publication = pub
             let restored = initialLocator != nil ? "；已恢复 Locator" : ""
             status = "已打开（Readium \(ReadiumLinkage.toolkitVersionHint)）\(restored)"

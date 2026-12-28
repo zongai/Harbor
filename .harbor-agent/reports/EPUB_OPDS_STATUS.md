@@ -4,20 +4,16 @@
 
 | 编号 | 内容 |
 |------|------|
-| E0–E4 | 本地图、Readium 原型、Locator、搜索回退磁盘、书签/高亮/笔记、进度拖动、工具栏浮动恢复 |
-| E5 | 正式章节翻译管线；系统 TTS 可读当前章；默认引擎仍 **legacy** |
-| E6 | `readium_state.json` + merge LWW；**iCloud 推送未接** |
-| O0–O4 | 凭据、解析、浏览、队列、封面缓存、目录搜索、入库去重 |
+| E0–E4 | Readium 原型、Locator、搜索回退、书签/高亮、进度 |
+| E5 | 章节翻译 + **Edge TTS 朗读本章**（BookTTSController，共享缓存） |
+| E6 | 本地 readium_state + merge LWW |
+| O0–O4 | OPDS 全链路 |
 
-## 书架
-- 导入去重（标题+大小+作者）
-- `deduplicateBooks()`：启动静默 + 书架菜单「清理重复书籍」
+## 朗读
+- Readium：Edge TTS（原文/译文/双语，依赖已译缓存）+ 系统 TTS 备用
+- 跟读高亮装饰仍弱于经典引擎（当前显示「当前段」文本）
+- 默认引擎仍 **legacy**，待 K1/K2
 
 ## 人工关卡
-- **K1** 真机 Readium 全流程
-- **K2** 翻译/朗读对照后改默认引擎与 Edge TTS
-
-## 未完成（需 K1/K2）
-- 默认引擎 Readium
-- Edge TTS 高亮跟读
-- iCloud 同步 readium_state
+- K1 Readium 全流程
+- K2 经典 vs Readium 翻译与 Edge TTS 对照
