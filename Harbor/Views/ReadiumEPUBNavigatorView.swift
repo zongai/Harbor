@@ -132,7 +132,6 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
         var onExternalURL: ((URL) -> Void)?
         var onNote: ((String, String) -> Void)?
         var onHighlightFromSelection: ((Locator) -> Void)?
-    @Binding var requestHighlightTick: Int
         weak var navigator: EPUBNavigatorViewController?
         private var contentRuleList: WKContentRuleList?
         var lastHighlightTick: Int = 0

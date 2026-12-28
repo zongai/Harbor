@@ -417,8 +417,8 @@ struct ReadiumPrototypeView: View {
                         onExternalURL: { pendingExternalURL = $0 },
                         onNote: { footnoteContent = $0; footnoteTitle = $1 },
                         highlightsToApply: highlights,
-                        requestHighlightTick: $requestHighlightTick,
-                        onHighlightFromSelection: handleHighlightFromSelection
+                        onHighlightFromSelection: handleHighlightFromSelection,
+                        requestHighlightTick: $requestHighlightTick
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
