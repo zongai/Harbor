@@ -1,7 +1,7 @@
 {
   "apps": [
     {
-      "file": "Harbor-2026.12.28.137-build266.ipa",
+      "file": "Harbor-2026.12.28.138-build271.ipa",
       "bundleIdentifier": "com.example.Harbor",
       "name": "Harbor",
       "developerName": "zongai",
@@ -10,11 +10,11 @@
       "iconURL": "https://raw.githubusercontent.com/zongai/zoo/refs/heads/main/Harbor.png",
       "banner": "https://raw.githubusercontent.com/zongai/zoo/refs/heads/main/banner.png",
       "tintColor": "3478F6",
-      "version": "2026.12.28.137",
+      "version": "2026.12.28.138",
       "versionDate": "2026-12-28",
-      "versionDescription": "v2026.12.28.137 (build 266)：修复 EPUB 解压 method 偏移、设置备份读取、OPDS 封面缓存碰撞。",
+      "versionDescription": "v2026.12.28.138 (build 271)：Calibre OPDS 目录搜索、旧备份导入兼容、EPUB 章内阅读位置、封面缓存与解压修复。",
       "minOSVersion": "17.0",
-      "size": 14717500
+      "size": 14763872
     }
   ]
 }
