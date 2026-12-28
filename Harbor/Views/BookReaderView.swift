@@ -50,8 +50,12 @@ struct BookReaderView: View {
     /// 打开后恢复一次滚动位置
     @State private var pendingScrollRestore: Double?
     @State private var didRestoreScroll = false
+    /// 恢复章内位置期间忽略 geometry 回写，避免把 scrollProgress 冲成 0 再被 persist
+    @State private var isRestoringScroll = false
     @State private var restoreToken = 0
     @State private var restoreProgress: Double = 0
+    /// 滚动过程中节流落盘
+    @State private var persistScrollTask: Task<Void, Never>?
     /// 滚动时用于节流自动显隐
     @State private var lastScrollProgressForChrome: Double = -1
 
@@ -86,6 +90,8 @@ struct BookReaderView: View {
         }
         .onAppear(perform: bootstrap)
         .onDisappear {
+            persistScrollTask?.cancel()
+            persistScrollTask = nil
             persistPosition()
             bookTTS.stop()
             chromeHideTask?.cancel()
@@ -184,13 +190,16 @@ struct BookReaderView: View {
             let range = max(geo.contentSize.height - geo.containerSize.height, 1)
             return min(1, max(0, Double(geo.contentOffset.y / range)))
         } action: { _, newValue in
-            if pendingScrollRestore == nil {
-                scrollProgress = newValue
-                // 滚动时短暂露出进度条（Readest 式沉浸：滚完再藏）
-                if abs(newValue - lastScrollProgressForChrome) > 0.008 {
-                    lastScrollProgressForChrome = newValue
-                    revealChromeTemporarily()
-                }
+            // 恢复位置中或仍有待恢复目标时，不要用「章首 0」覆盖目标进度
+            if isRestoringScroll || pendingScrollRestore != nil {
+                return
+            }
+            scrollProgress = newValue
+            schedulePersistScroll()
+            // 滚动时短暂露出进度条（Readest 式沉浸：滚完再藏）
+            if abs(newValue - lastScrollProgressForChrome) > 0.008 {
+                lastScrollProgressForChrome = newValue
+                revealChromeTemporarily()
             }
         }
         .background {
@@ -939,6 +948,7 @@ struct BookReaderView: View {
         let savedScroll = min(1, max(0, b.lastScrollProgress))
         pendingScrollRestore = savedScroll > 0.02 ? savedScroll : nil
         didRestoreScroll = pendingScrollRestore == nil
+        isRestoringScroll = pendingScrollRestore != nil
         scrollProgress = savedScroll
         // 进程缓存命中则同步上屏，避免首帧白屏等待
         if let ch = currentChapter {
@@ -972,14 +982,29 @@ struct BookReaderView: View {
         guard !didRestoreScroll, let target = pendingScrollRestore, target > 0.02 else { return }
         guard !isLoadingChapter, !chapterHTML.isEmpty else { return }
         didRestoreScroll = true
+        isRestoringScroll = true
         let progress = target
-        pendingScrollRestore = nil
-        // 先滚到顶部再由 UIKit 按比例定位（比 anchor 估算更准）
-        proxy.scrollTo("chapter-top", anchor: .top)
+        // 注意：不要在 offset 真正设好之前清空 target 对应的 scrollProgress
         scrollProgress = progress
-        // 触发 UIView 查找 UIScrollView 设置 offset
-        restoreToken += 1
         restoreProgress = progress
+        restoreToken += 1
+        // 先滚到顶部再由 UIKit 按比例定位（比 anchor 估算更准）
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) {
+            proxy.scrollTo("chapter-top", anchor: .top)
+        }
+        // 延后放开 geometry 写入，给 restorer 多次重试时间
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            pendingScrollRestore = nil
+            isRestoringScroll = false
+            // 若 restorer 成功，scrollProgress 应已接近 target；若仍接近 0 则保留 target 供下次 persist
+            if scrollProgress < 0.02, progress > 0.02 {
+                scrollProgress = progress
+            }
+            persistPosition()
+        }
     }
 
     private func loadCurrentChapter() async {
@@ -1095,6 +1120,16 @@ struct BookReaderView: View {
         library.updateBook(b)
     }
 
+    private func schedulePersistScroll() {
+        persistScrollTask?.cancel()
+        persistScrollTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            guard !Task.isCancelled else { return }
+            guard !isRestoringScroll else { return }
+            persistPosition()
+        }
+    }
+
     private func persistPosition() {
         guard var b = book, let ch = currentChapter else { return }
         b.lastChapterID = ch.id
@@ -1135,22 +1170,26 @@ private struct BookScrollOffsetRestorer: UIViewRepresentable {
 
     func updateUIView(_ uiView: UIView, context: Context) {
         guard token > 0, progress > 0.02 else { return }
+        // token 变化才重试，避免无意义循环
+        if context.coordinator.lastToken == token { return }
+        context.coordinator.lastToken = token
         let p = progress
-        // 等布局完成再设 offset
-        DispatchQueue.main.async {
-            guard let scroll = Self.findScrollView(from: uiView) else { return }
-            let maxY = max(scroll.contentSize.height - scroll.bounds.height, 0)
-            guard maxY > 1 else {
-                // 内容高度尚未就绪，稍后再试
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                    guard let scroll = Self.findScrollView(from: uiView) else { return }
-                    let maxY = max(scroll.contentSize.height - scroll.bounds.height, 0)
-                    scroll.setContentOffset(CGPoint(x: 0, y: maxY * p), animated: false)
-                }
-                return
+        let delays: [TimeInterval] = [0.05, 0.2, 0.45, 0.8, 1.2]
+        for delay in delays {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                guard let scroll = Self.findScrollView(from: uiView) else { return }
+                let maxY = max(scroll.contentSize.height - scroll.bounds.height, 0)
+                guard maxY > 8 else { return }
+                let targetY = maxY * p
+                scroll.setContentOffset(CGPoint(x: 0, y: targetY), animated: false)
             }
-            scroll.setContentOffset(CGPoint(x: 0, y: maxY * p), animated: false)
         }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator {
+        var lastToken: Int = -1
     }
 
     private static func findScrollView(from view: UIView) -> UIScrollView? {
