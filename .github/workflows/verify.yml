@@ -5,6 +5,9 @@ on:
     branches:
       - "feature/harbor-refactor"
       - "ai/**"
+    paths-ignore:
+      # SideStore 源更新不需要跑测试套件
+      - "sidestore-apps.json"
   workflow_dispatch:
 
 jobs:
