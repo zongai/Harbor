@@ -31,6 +31,10 @@ struct ReadiumPrototypeView: View {
     @State private var extractPreview: String = ""
     @State private var isExtracting: Bool = false
     @State private var isTranslatingPreview: Bool = false
+    @State private var isTranslatingChapter = false
+    @State private var chapterTranslationStatus = ""
+    @State private var chapterBilingualHTML = ""
+    @State private var showChapterTranslation = false
     @State private var translationPreview: String = ""
     @State private var isSpeakingPreview: Bool = false
     @State private var speechSynthesizer = AVSpeechSynthesizer()
@@ -434,6 +438,23 @@ struct ReadiumPrototypeView: View {
             }
             .presentationDetents([.medium, .large])
         }
+        .sheet(isPresented: $showChapterTranslation) {
+            NavigationStack {
+                ScrollView {
+                    Text(Self.stripHTML(chapterBilingualHTML))
+                        .font(AppTypography.body())
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                }
+                .navigationTitle("本章双语")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭") { showChapterTranslation = false }
+                    }
+                }
+            }
+        }
         .task { await open() }
     }
 
@@ -668,6 +689,86 @@ struct ReadiumPrototypeView: View {
             }
         } catch {
             translationPreview = "翻译失败：" + error.localizedDescription
+        }
+    }
+
+
+    /// E5：当前 Locator 对应章节 → BookTranslationService（与经典引擎共用缓存）。
+    private func translateVisibleChapter() async {
+        guard let publication else { return }
+        isTranslatingChapter = true
+        chapterTranslationStatus = "准备章节…"
+        defer { isTranslatingChapter = false }
+        let href: String? = {
+            if let loc = Self.locator(from: lastLocatorJSON) {
+                return loc.href
+            }
+            if let loc = initialLocator {
+                return loc.href
+            }
+            return publication.readingOrder.first?.url().string
+        }()
+        guard let href, !href.isEmpty else {
+            chapterTranslationStatus = "无法定位当前章节"
+            return
+        }
+        // 匹配书架章节；否则用 href 哈希派生稳定 UUID
+        let chapterID: UUID = {
+            let base = href.split(separator: "#").first.map(String.init) ?? href
+            if let ch = book.chapters.first(where: {
+                let h = $0.href
+                return h == base || h.hasSuffix(base) || base.hasSuffix(h)
+                    || ($0.localHTMLFileName?.contains(base) == true)
+            }) {
+                return ch.id
+            }
+            var hasher = Hasher()
+            hasher.combine(book.id)
+            hasher.combine(base)
+            let h = hasher.finalize()
+            let bytes = withUnsafeBytes(of: h) { Data($0) }
+            var uuidBytes = [UInt8](repeating: 0, count: 16)
+            for i in 0..<min(8, bytes.count) { uuidBytes[i] = bytes[i] }
+            uuidBytes[6] = (uuidBytes[6] & 0x0F) | 0x40
+            uuidBytes[8] = (uuidBytes[8] & 0x3F) | 0x80
+            return UUID(uuid: (
+                uuidBytes[0], uuidBytes[1], uuidBytes[2], uuidBytes[3],
+                uuidBytes[4], uuidBytes[5], uuidBytes[6], uuidBytes[7],
+                uuidBytes[8], uuidBytes[9], uuidBytes[10], uuidBytes[11],
+                uuidBytes[12], uuidBytes[13], uuidBytes[14], uuidBytes[15]
+            ))
+        }()
+        if let cached = BookTranslationService.load(bookID: book.id, chapterID: chapterID),
+           cached.status == .done, !cached.paragraphs.isEmpty {
+            chapterBilingualHTML = cached.bilingualHTML
+            chapterTranslationStatus = "已用缓存译文"
+            showChapterTranslation = true
+            return
+        }
+        let dir = BookLibrary.bookDirectory(id: book.id)
+        let base = href.split(separator: "#").first.map(String.init) ?? href
+        guard let html = EPUBParser.loadChapterHTML(bookDirectory: dir, href: base), !html.isEmpty else {
+            chapterTranslationStatus = "未找到章节 HTML：\(base)"
+            return
+        }
+        do {
+            let result = try await BookTranslationService.translateChapter(
+                bookID: book.id,
+                chapterID: chapterID,
+                html: html,
+                targetLanguage: store.targetLanguage,
+                store: store,
+                onProgress: { p, label in
+                    Task { @MainActor in
+                        chapterTranslationStatus = "\(label) \(Int(p * 100))%"
+                    }
+                }
+            )
+            chapterBilingualHTML = result.bilingualHTML
+            chapterTranslationStatus = "完成（\(result.paragraphs.count) 段）"
+            showChapterTranslation = true
+        } catch {
+            chapterTranslationStatus = "翻译失败：\(error.localizedDescription)"
         }
     }
 

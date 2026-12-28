@@ -23,3 +23,25 @@ final class ReadiumStateSyncTests: XCTestCase {
         XCTAssertEqual(loaded?.highlights.first?.note, "note")
     }
 }
+
+    func testMergePrefersNewerUpdatedAt() {
+        let bookID = UUID()
+        let older = ReadiumReadingState(
+            bookID: bookID,
+            locatorJSON: #"{"href":"old"}"#,
+            bookmarks: [],
+            highlights: [],
+            updatedAt: Date(timeIntervalSince1970: 1000)
+        )
+        let newer = ReadiumReadingState(
+            bookID: bookID,
+            locatorJSON: #"{"href":"new"}"#,
+            bookmarks: [],
+            highlights: [],
+            updatedAt: Date(timeIntervalSince1970: 2000)
+        )
+        let m = ReadiumStateSync.merge(local: older, remote: newer)
+        XCTAssertEqual(m.locatorJSON, #"{"href":"new"}"#)
+        let m2 = ReadiumStateSync.merge(local: newer, remote: older)
+        XCTAssertEqual(m2.locatorJSON, #"{"href":"new"}"#)
+    }

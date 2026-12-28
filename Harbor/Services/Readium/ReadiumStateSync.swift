@@ -71,4 +71,29 @@ enum ReadiumStateSync {
             try? data.write(to: fileURL(bookID: state.bookID), options: [.atomic])
         }
     }
+
+    /// 两台设备快照合并：较新的 `updatedAt` 整包胜出（标注/进度同文件，避免字段级冲突）。
+    static func merge(local: ReadiumReadingState, remote: ReadiumReadingState) -> ReadiumReadingState {
+        precondition(local.bookID == remote.bookID)
+        if remote.updatedAt > local.updatedAt {
+            return remote
+        }
+        if local.updatedAt > remote.updatedAt {
+            return local
+        }
+        // 相同时间：合并书签/高亮（按 id 去重，偏本地）
+        var marks = Dictionary(uniqueKeysWithValues: remote.bookmarks.map { ($0.id, $0) })
+        for m in local.bookmarks { marks[m.id] = m }
+        var highs = Dictionary(uniqueKeysWithValues: remote.highlights.map { ($0.id, $0) })
+        for h in local.highlights { highs[h.id] = h }
+        return ReadiumReadingState(
+            bookID: local.bookID,
+            locatorJSON: local.locatorJSON ?? remote.locatorJSON,
+            bookmarks: Array(marks.values).sorted { $0.createdAt > $1.createdAt },
+            highlights: Array(highs.values).sorted { $0.createdAt > $1.createdAt },
+            updatedAt: local.updatedAt
+        )
+    }
+
+
 }
