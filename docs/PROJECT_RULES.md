@@ -34,7 +34,8 @@
 ## 3. SideStore 源（构建成功后默认更新）
 
 **硬性默认：CI 正式 IPA 构建 success → 立刻更新 `sidestore-apps.json` 并 push → 自动触发重建。用户不必再说「更新 sidestore」。**
-- **SideStore 相关**：仅更新 `sidestore-apps.json` / 触发 Rebuild SideStore **不需要** 等 Verify 通过；Verify 工作流已对仅改该文件的 push 使用 `paths-ignore`。
+- **SideStore 相关**：仅更新 `sidestore-apps.json` / 触发 Rebuild SideStore **不需要** 等 Verify 通过。
+- **Verify 触发范围**：仅当 `Harbor/`、`HarborTests/`、`Harbor.xcodeproj/`、`Package.resolved` / `Package.swift` 变更时运行；单独改 `.github/workflows`、`sidestore-apps.json`、`docs/`、`*.md`、`.harbor-agent/` **不触发** Verify。需要时可用 `workflow_dispatch` 手动跑。
 
 
 - 仓库根目录：`sidestore-apps.json`（Harbor 单应用条目）。

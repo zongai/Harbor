@@ -5,9 +5,19 @@ on:
     branches:
       - "feature/harbor-refactor"
       - "ai/**"
+    # 仅当应用/测试/工程文件变更时跑；文档、CI、SideStore 等单独改动不触发
+    paths:
+      - "Harbor/**"
+      - "HarborTests/**"
+      - "Harbor.xcodeproj/**"
+      - "Package.resolved"
+      - "Package.swift"
     paths-ignore:
-      # SideStore 源更新不需要跑测试套件
       - "sidestore-apps.json"
+      - ".github/**"
+      - "docs/**"
+      - "**/*.md"
+      - ".harbor-agent/**"
   workflow_dispatch:
 
 jobs:
