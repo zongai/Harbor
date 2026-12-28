@@ -82,30 +82,12 @@ struct ReadiumPrototypeView: View {
                         initialLocator: initialLocator,
                         goToLink: $goToLink,
                         goToLocator: $goToLocator,
-                        onLocationChange: { locator in
-                            locationSummary = Self.describe(locator)
-                            lastLocatorJSON = (try? locator.jsonString()) ?? locator.description
-                            if let total = locator.locations.totalProgression {
-                                progressFraction = min(1, max(0, total))
-                            }
-                            scheduleSave(locator)
-                        },
-                        onExternalURL: { url in
-                            pendingExternalURL = url
-                        },
-                        onNote: { content, title in
-                            footnoteTitle = title
-                            footnoteContent = content
-                        },
+                        onLocationChange: handleLocationChange,
+                        onExternalURL: { pendingExternalURL = $0 },
+                        onNote: { footnoteContent = $0; footnoteTitle = $1 },
                         highlightsToApply: highlights,
                         requestHighlightTick: $requestHighlightTick,
-                        onHighlightFromSelection: { locator in
-                            let json = (try? locator.jsonString()) ?? ""
-                            guard !json.isEmpty else { return }
-                            _ = BookHighlightStore.add(bookID: book.id, locatorJSON: json)
-                            highlights = BookHighlightStore.load(bookID: book.id)
-                            bookmarkHint = "已从选区添加高亮（共 \(highlights.count)）"
-                        }
+                        onHighlightFromSelection: handleHighlightFromSelection
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -943,6 +925,24 @@ struct ReadiumPrototypeView: View {
         } catch {
             status = "打开失败：\(error.localizedDescription)"
         }
+    }
+
+
+    private func handleLocationChange(_ locator: Locator) {
+        locationSummary = Self.describe(locator)
+        lastLocatorJSON = (try? locator.jsonString()) ?? locator.description
+        if let total = locator.locations.totalProgression {
+            progressFraction = min(1, max(0, total))
+        }
+        scheduleSave(locator)
+    }
+
+    private func handleHighlightFromSelection(_ locator: Locator) {
+        let json = (try? locator.jsonString()) ?? ""
+        guard !json.isEmpty else { return }
+        _ = BookHighlightStore.add(bookID: book.id, locatorJSON: json)
+        highlights = BookHighlightStore.load(bookID: book.id)
+        bookmarkHint = "已从选区添加高亮（共 \(highlights.count)）"
     }
 
     private func scheduleSave(_ locator: Locator) {
