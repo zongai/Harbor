@@ -182,6 +182,65 @@ final class SettingsIOCoordinator {
 
 
     /// 为旧版设置备份补齐缺失的必填键，避免 Codable 因缺字段整体失败。
+
+    private static func decodeSettingsExportPayload(_ data: Data) throws -> AppStore.SettingsExportPayload {
+        let decoders: [JSONDecoder] = {
+            let a = JSONDecoder()
+            let b = JSONDecoder()
+            b.dateDecodingStrategy = .iso8601
+            let c = JSONDecoder()
+            c.dateDecodingStrategy = .secondsSince1970
+            return [a, b, c]
+        }()
+        var lastError: Error?
+        for decoder in decoders {
+            do {
+                return try decoder.decode(AppStore.SettingsExportPayload.self, from: data)
+            } catch {
+                lastError = error
+            }
+        }
+        for decoder in decoders {
+            if let snap = try? decoder.decode(PersistedAppSettings.self, from: data) {
+                return AppStore.SettingsExportPayload(version: 1, settings: snap)
+            }
+        }
+        if var obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            for key in ["books", "bookTTSPositions", "summaryPromptPresets", "opdsCatalogs"] {
+                obj.removeValue(forKey: key)
+            }
+            if let stripped = try? JSONSerialization.data(withJSONObject: obj) {
+                for decoder in decoders {
+                    if let p = try? decoder.decode(AppStore.SettingsExportPayload.self, from: stripped) {
+                        return p
+                    }
+                }
+            }
+            let keep = Set([
+                "version", "settings", "fontSize", "listTitleFontSize", "listSummaryFontSize",
+                "readerTitleFontSize", "aiSummaryFontSize", "feedTitleFontSize", "groupTitleFontSize",
+                "titleDisplayMode", "defaultTranslationEngine", "showReadArticles", "showUnreadCount",
+                "translationPrompt", "summaryPrompt", "explainPrompt", "readRetentionDays",
+                "fullContentCacheDays", "ttsVoice", "colorTheme", "aiBlacklistTerms",
+                "articleBlacklistTerms", "aiProviders", "translationKeys", "aiKeys",
+                "feeds", "groups", "collapsedGroupNames", "isUngroupedCollapsed"
+            ])
+            let minimal = obj.filter { keep.contains($0.key) }
+            if let stripped = try? JSONSerialization.data(withJSONObject: minimal) {
+                for decoder in decoders {
+                    if let p = try? decoder.decode(AppStore.SettingsExportPayload.self, from: stripped) {
+                        return p
+                    }
+                }
+            }
+        }
+        throw lastError ?? NSError(
+            domain: "HarborSettingsImport",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: "无法识别的备份 JSON"]
+        )
+    }
+
     private static func lenientSettingsExportData(_ data: Data) -> Data {
         guard var root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             return data

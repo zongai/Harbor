@@ -11,6 +11,15 @@ struct OPDSBrowserView: View {
     var username: String? = nil
     var password: String? = nil
 
+    private var resolvedUsername: String? {
+        let u = username?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return u.isEmpty ? nil : u
+    }
+    private var resolvedPassword: String? {
+        let p = password?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return p.isEmpty ? nil : p
+    }
+
     @State private var feed: OPDSFeed?
     @State private var isLoading = false
     @State private var errorMessage: String?
@@ -361,8 +370,8 @@ struct OPDSBrowserView: View {
             do {
                 let root = try await OPDSClient.fetchFeed(
                     from: rootURL,
-                    username: username.isEmpty ? nil : username,
-                    password: password.isEmpty ? nil : password
+                    username: resolvedUsername,
+                    password: resolvedPassword
                 )
                 searchLink = root.searchURL
             } catch {
@@ -382,8 +391,8 @@ struct OPDSBrowserView: View {
             let result = try await OPDSClient.searchFeed(
                 searchURL: searchLink,
                 query: q,
-                username: username.isEmpty ? nil : username,
-                password: password.isEmpty ? nil : password
+                username: resolvedUsername,
+                password: resolvedPassword
             )
             // 保留 searchURL 便于继续搜索
             var merged = result
@@ -407,8 +416,8 @@ struct OPDSBrowserView: View {
         do {
             let f = try await OPDSClient.fetchFeed(
                 from: url,
-                username: username.isEmpty ? nil : username,
-                password: password.isEmpty ? nil : password
+                username: resolvedUsername,
+                password: resolvedPassword
             )
             if append, var existing = feed {
                 existing.entries.append(contentsOf: f.entries)

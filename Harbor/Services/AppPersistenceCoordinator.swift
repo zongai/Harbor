@@ -20,70 +20,70 @@ final class AppPersistenceCoordinator {
     }
 
         func makePersistedSettings() -> PersistedAppSettings {
-        PersistedAppSettings(
-            fontSize: store.fontSize,
-            listTitleFontSize: store.listTitleFontSize,
-            listSummaryFontSize: store.listSummaryFontSize,
-            readerTitleFontSize: store.readerTitleFontSize,
-            aiSummaryFontSize: store.aiSummaryFontSize,
-            feedTitleFontSize: store.feedTitleFontSize,
-            groupTitleFontSize: store.groupTitleFontSize,
-            titleDisplayMode: store.titleDisplayMode,
-            defaultTranslationEngine: store.defaultTranslationEngine,
-            translationEngineChain: store.translationEngineChain,
-            showReadArticles: store.showReadArticles,
-            showUnreadCount: store.showUnreadCount,
-            translationPrompt: store.translationPrompt,
-            translationRefinementPrompt: store.translationRefinementPrompt,
-            summaryPrompt: store.summaryPrompt,
-            explainPrompt: store.explainPrompt,
-            readRetentionDays: store.readRetentionDays,
-                        fullContentCacheDays: store.fullContentCacheDays,
-            wifiPrefetchFullContent: store.wifiPrefetchFullContent,
-            wifiPrefetchMaxArticles: store.wifiPrefetchMaxArticles,
-            wifiPrefetchUnreadOnly: store.wifiPrefetchUnreadOnly,
-            fullContentURLPrefixEnabled: store.fullContentURLPrefixEnabled,
-            fullContentURLPrefix: store.fullContentURLPrefix,
-            fullContentURLPrefixes: store.fullContentURLPrefixes,
-            googlebotFullContentFallbackEnabled: store.googlebotFullContentFallbackEnabled,
-            globalSummaryPresetID: store.globalSummaryPresetID,
-            summaryPromptPresets: store.summaryPromptPresets,
-            smartInterestFilterEnabled: store.smartInterestFilterEnabled,
-            autoMarkLowInterestRead: store.autoMarkLowInterestRead,
-            lowInterestThreshold: store.lowInterestThreshold,
-            sortByInterestScore: store.sortByInterestScore,
-            modelRoutingEnabled: store.modelRoutingEnabled,
-            modelRoutingShortLimit: store.modelRoutingShortLimit,
-            interestWeights: store.interestWeights,
-            ttsVoice: store.ttsVoice,
-            ttsRate: store.ttsRate,
-            colorThemeRaw: store.colorTheme.rawValue,
-            appearanceModeRaw: store.appearanceMode.rawValue,
-            appFontFamilyRaw: store.appFontFamily.rawValue,
-            feedSortModeRaw: store.feedSortMode.rawValue,
-            targetLanguage: store.targetLanguage,
-            translationConcurrency: store.translationConcurrency,
-            verifyTranslationLanguage: store.verifyTranslationLanguage,
-            microsoftTranslateRegion: store.microsoftTranslateRegion,
-            lingvaCustomBase: store.lingvaCustomBase,
-            aiOutputLanguage: store.aiOutputLanguage,
-            aiProviders: store.aiProviders,
-            defaultSummaryProviderID: store.defaultSummaryProviderID,
-            defaultTranslationProviderID: store.defaultTranslationProviderID,
-            defaultExplainProviderID: store.defaultExplainProviderID,
-            aiBlacklistTerms: store.aiBlacklistTerms,
-            articleBlacklistTerms: store.articleBlacklistTerms,
-            aiBlacklistFallbackProviderID: store.aiBlacklistFallbackProviderID,
-            defaultChatProviderID: store.defaultChatProviderID,
-            bookDefaultReadingMode: store.settings.bookDefaultReadingMode,
-            bookTTSRate: store.settings.bookTTSRate,
-            bookAutoLanguageVoice: store.settings.bookAutoLanguageVoice,
-            bookLayoutMode: store.settings.bookLayoutMode,
-            readerLineHeight: store.settings.readerLineHeight,
-            readerParagraphSpacing: store.settings.readerParagraphSpacing,
-            readerFirstLineIndentEm: store.settings.readerFirstLineIndentEm,
-            iCloudSyncEnabled: ICloudSyncService.isEnabled
-        )
+        var s = PersistedAppSettings()
+        s.fontSize = store.fontSize
+        s.listTitleFontSize = store.listTitleFontSize
+        s.listSummaryFontSize = store.listSummaryFontSize
+        s.readerTitleFontSize = store.readerTitleFontSize
+        s.aiSummaryFontSize = store.aiSummaryFontSize
+        s.feedTitleFontSize = store.feedTitleFontSize
+        s.groupTitleFontSize = store.groupTitleFontSize
+        s.titleDisplayMode = store.titleDisplayMode
+        s.defaultTranslationEngine = store.defaultTranslationEngine
+        s.translationEngineChain = store.translationEngineChain
+        s.showReadArticles = store.showReadArticles
+        s.showUnreadCount = store.showUnreadCount
+        s.translationPrompt = store.translationPrompt
+        s.translationRefinementPrompt = store.translationRefinementPrompt
+        s.summaryPrompt = store.summaryPrompt
+        s.explainPrompt = store.explainPrompt
+        s.readRetentionDays = store.readRetentionDays
+        s.fullContentCacheDays = store.fullContentCacheDays
+        s.wifiPrefetchFullContent = store.wifiPrefetchFullContent
+        s.wifiPrefetchMaxArticles = store.wifiPrefetchMaxArticles
+        s.wifiPrefetchUnreadOnly = store.wifiPrefetchUnreadOnly
+        s.fullContentURLPrefixEnabled = store.fullContentURLPrefixEnabled
+        s.fullContentURLPrefix = store.fullContentURLPrefix
+        s.fullContentURLPrefixes = store.fullContentURLPrefixes
+        s.googlebotFullContentFallbackEnabled = store.googlebotFullContentFallbackEnabled
+        s.globalSummaryPresetID = store.globalSummaryPresetID
+        s.summaryPromptPresets = store.summaryPromptPresets
+        s.smartInterestFilterEnabled = store.smartInterestFilterEnabled
+        s.autoMarkLowInterestRead = store.autoMarkLowInterestRead
+        s.lowInterestThreshold = store.lowInterestThreshold
+        s.sortByInterestScore = store.sortByInterestScore
+        s.modelRoutingEnabled = store.modelRoutingEnabled
+        s.modelRoutingShortLimit = store.modelRoutingShortLimit
+        s.interestWeights = store.interestWeights
+        s.ttsVoice = store.ttsVoice
+        s.ttsRate = store.ttsRate
+        s.colorThemeRaw = store.colorTheme.rawValue
+        s.appearanceModeRaw = store.appearanceMode.rawValue
+        s.appFontFamilyRaw = store.appFontFamily.rawValue
+        s.feedSortModeRaw = store.feedSortMode.rawValue
+        s.targetLanguage = store.targetLanguage
+        s.translationConcurrency = store.translationConcurrency
+        s.verifyTranslationLanguage = store.verifyTranslationLanguage
+        s.microsoftTranslateRegion = store.microsoftTranslateRegion
+        s.lingvaCustomBase = store.lingvaCustomBase
+        s.aiOutputLanguage = store.aiOutputLanguage
+        s.aiProviders = store.aiProviders
+        s.defaultSummaryProviderID = store.defaultSummaryProviderID
+        s.defaultTranslationProviderID = store.defaultTranslationProviderID
+        s.defaultExplainProviderID = store.defaultExplainProviderID
+        s.aiBlacklistTerms = store.aiBlacklistTerms
+        s.articleBlacklistTerms = store.articleBlacklistTerms
+        s.aiBlacklistFallbackProviderID = store.aiBlacklistFallbackProviderID
+        s.defaultChatProviderID = store.defaultChatProviderID
+        s.bookDefaultReadingMode = store.settings.bookDefaultReadingMode
+        s.bookTTSRate = store.settings.bookTTSRate
+        s.bookAutoLanguageVoice = store.settings.bookAutoLanguageVoice
+        s.bookLayoutMode = store.settings.bookLayoutMode
+        s.readerLineHeight = store.settings.readerLineHeight
+        s.readerParagraphSpacing = store.settings.readerParagraphSpacing
+        s.readerFirstLineIndentEm = store.settings.readerFirstLineIndentEm
+        s.iCloudSyncEnabled = ICloudSyncService.isEnabled
+        return s
     }
 
 
