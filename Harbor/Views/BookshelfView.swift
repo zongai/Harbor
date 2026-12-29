@@ -53,6 +53,19 @@ struct BookshelfView: View {
                                     .contentShape(Rectangle())
                                     .onTapGesture { openBook(book) }
                                     .contextMenu { bookContextMenu(book) }
+                                    .overlay(alignment: .topTrailing) {
+                                        Menu {
+                                            bookContextMenu(book)
+                                        } label: {
+                                            Image(systemName: "ellipsis.circle.fill")
+                                                .symbolRenderingMode(.palette)
+                                                .foregroundStyle(.white, .black.opacity(0.45))
+                                                .font(.system(size: 20))
+                                                .frame(width: 32, height: 32)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .padding(2)
+                                    }
                                     .accessibilityLabel(book.title)
                                     .accessibilityAddTraits(.isButton)
                                 }
@@ -271,8 +284,7 @@ struct BookshelfView: View {
     @ViewBuilder
     private func bookGridLink(_ book: Book) -> some View {
         let isWorking = batchWorkingBookID == book.id
-        // List + LazyVGrid 里用 Button 包一层时，长按常落在整行/第一本；
-        // 改为 contentShape + onTapGesture + contextMenu 绑在单元格本身。
+        // List 内 LazyVGrid 的 contextMenu 仍不稳定：每本加 ⋯ 菜单 + 长按双保险
         BookGridCell(
             book: book,
             batchProgress: batchProgress(for: book.id),
@@ -282,6 +294,19 @@ struct BookshelfView: View {
         .contentShape(Rectangle())
         .onTapGesture { openBook(book) }
         .contextMenu { bookContextMenu(book) }
+        .overlay(alignment: .topTrailing) {
+            Menu {
+                bookContextMenu(book)
+            } label: {
+                Image(systemName: "ellipsis.circle.fill")
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, .black.opacity(0.45))
+                    .font(.system(size: 22))
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .padding(4)
+        }
         .accessibilityLabel(book.title)
         .accessibilityAddTraits(.isButton)
     }

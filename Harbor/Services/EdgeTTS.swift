@@ -282,13 +282,16 @@ enum EdgeTTS {
 
     private static func sanitize(_ text: String) -> String {
         let stripped = HTMLUtils.stripTags(text)
-        return String(stripped.unicodeScalars.map { s -> Character in
+        let mapped = String(stripped.unicodeScalars.compactMap { s -> Character? in
             let v = s.value
-            if (0...8).contains(v) || (11...12).contains(v) || (14...31).contains(v) {
-                return " "
-            }
+            if (0...8).contains(v) || (11...12).contains(v) || (14...31).contains(v) { return " " }
+            if v == 0x200B || v == 0x200C || v == 0x200D || v == 0xFEFF { return nil }
             return Character(s)
-        }).trimmingCharacters(in: .whitespacesAndNewlines)
+        })
+        // Edge SSML 对超长连续空白敏感
+        var s = mapped.replacingOccurrences(of: "\u{00A0}", with: " ")
+        while s.contains("  ") { s = s.replacingOccurrences(of: "  ", with: " ") }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func xmlEscape(_ s: String) -> String {

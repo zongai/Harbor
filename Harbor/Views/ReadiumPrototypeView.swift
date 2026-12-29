@@ -386,10 +386,25 @@ struct ReadiumPrototypeView: View {
         .sheet(isPresented: $showChapterTranslation) {
             NavigationStack {
                 ScrollView {
-                    Text(Self.stripHTML(chapterBilingualHTML))
-                        .font(AppTypography.body())
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding()
+                    Group {
+                        let plain = Self.stripHTML(chapterBilingualHTML)
+                        if plain.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(chapterTranslationStatus.isEmpty ? "暂无译文内容" : chapterTranslationStatus)
+                                    .font(AppTypography.body())
+                                    .foregroundStyle(.secondary)
+                                Text("翻译状态有内容但正文为空时，请关闭后重试「翻译当前章节」。")
+                                    .font(AppTypography.caption())
+                                    .foregroundStyle(.secondary)
+                            }
+                        } else {
+                            Text(plain)
+                                .font(AppTypography.body())
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
                 }
                 .navigationTitle("本章双语")
                 .navigationBarTitleDisplayMode(.inline)
@@ -399,6 +414,7 @@ struct ReadiumPrototypeView: View {
                     }
                 }
             }
+            .presentationDetents([.medium, .large])
         }
         .task { await open() }
         .onDisappear {
@@ -419,6 +435,8 @@ struct ReadiumPrototypeView: View {
     private var coreStack: some View {
         VStack(spacing: 0) {
             if showReader, let publication {
+                // 始终在 WKWebView 上方：避免覆盖层被 UIKit 吞触摸
+                readerChromeBar
                 if showChrome {
                     controlsBar
                 }
@@ -439,61 +457,24 @@ struct ReadiumPrototypeView: View {
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                    // 工具栏隐藏：浮动按钮（高 zIndex，大热区）
-                    if !showChrome {
-                        VStack {
-                            HStack(spacing: 12) {
-                                Spacer(minLength: 0)
-                                floatingToolButton(systemName: "bookmark", label: "添加书签") {
-                                    addBookmarkAtCurrentLocation()
-                                }
-                                floatingToolButton(systemName: "bookmark.fill", label: "书签列表") {
-                                    bookmarks = BookBookmarkStore.load(bookID: book.id)
-                                    showBookmarks = true
-                                    showChrome = true
-                                }
-                                floatingToolButton(systemName: "pencil.tip.crop.circle", label: "高亮列表") {
-                                    highlights = BookHighlightStore.load(bookID: book.id)
-                                    showHighlights = true
-                                    showChrome = true
-                                }
-                                floatingToolButton(systemName: "magnifyingglass", label: "搜索") {
-                                    showSearch = true
-                                    showChrome = true
-                                }
-                                floatingToolButton(systemName: "ellipsis.circle.fill", label: "显示工具栏", size: 30) {
-                                    withAnimation(.easeInOut(duration: 0.15)) { showChrome = true }
+                    VStack(spacing: 2) {
+                        Slider(
+                            value: $progressFraction,
+                            in: 0...1,
+                            onEditingChanged: { editing in
+                                if !editing {
+                                    seekToProgress(progressFraction)
                                 }
                             }
-                            .padding(.trailing, 10)
-                            .padding(.top, 6)
-                            Spacer(minLength: 0)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                        .zIndex(50)
-                        .allowsHitTesting(true)
+                        )
+                        .accessibilityLabel("全书进度")
+                        Text("\(Int(progressFraction * 100))%")
+                            .font(AppTypography.caption())
+                            .foregroundStyle(theme.muted)
                     }
-
-                    if showChrome {
-                        VStack(spacing: 2) {
-                            Slider(
-                                value: $progressFraction,
-                                in: 0...1,
-                                onEditingChanged: { editing in
-                                    if !editing {
-                                        seekToProgress(progressFraction)
-                                    }
-                                }
-                            )
-                            .accessibilityLabel("全书进度")
-                            Text("\(Int(progressFraction * 100))%")
-                                .font(AppTypography.caption())
-                                .foregroundStyle(theme.muted)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 6)
-                        .background(theme.card.opacity(0.9))
-                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
+                    .background(theme.card.opacity(0.92))
                 }
             } else {
                 metaList
@@ -988,6 +969,10 @@ struct ReadiumPrototypeView: View {
            cached.status == .done, !cached.paragraphs.isEmpty {
             chapterBilingualHTML = cached.bilingualHTML
             chapterTranslationStatus = "已用缓存译文"
+            translationPreview = String(Self.stripHTML(cached.bilingualHTML).prefix(2000))
+            if chapterBilingualHTML.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                chapterBilingualHTML = cached.paragraphs.map { "\($0.original)\n→ \($0.translated)" }.joined(separator: "\n\n")
+            }
             showChapterTranslation = true
             return
         }
@@ -1012,6 +997,10 @@ struct ReadiumPrototypeView: View {
             )
             chapterBilingualHTML = result.bilingualHTML
             chapterTranslationStatus = "完成（\(result.paragraphs.count) 段）"
+            translationPreview = String(Self.stripHTML(result.bilingualHTML).prefix(2000))
+            if chapterBilingualHTML.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                chapterBilingualHTML = result.paragraphs.map { "\($0.original)\n→ \($0.translated)" }.joined(separator: "\n\n")
+            }
             showChapterTranslation = true
         } catch {
             chapterTranslationStatus = "翻译失败：\(error.localizedDescription)"
@@ -1083,6 +1072,61 @@ struct ReadiumPrototypeView: View {
 
 
     @ViewBuilder
+
+    /// 阅读页常驻工具条（在 WebView 外，保证可点）
+    private var readerChromeBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                addBookmarkAtCurrentLocation()
+            } label: {
+                Image(systemName: "bookmark")
+                    .frame(width: 36, height: 36)
+            }
+            .accessibilityLabel("添加书签")
+
+            Button {
+                bookmarks = BookBookmarkStore.load(bookID: book.id)
+                showBookmarks = true
+            } label: {
+                Image(systemName: "bookmark.fill")
+                    .frame(width: 36, height: 36)
+            }
+            .accessibilityLabel("书签列表")
+
+            Button {
+                highlights = BookHighlightStore.load(bookID: book.id)
+                showHighlights = true
+            } label: {
+                Image(systemName: "pencil.tip.crop.circle")
+                    .frame(width: 36, height: 36)
+            }
+            .accessibilityLabel("高亮列表")
+
+            Button {
+                showSearch = true
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .frame(width: 36, height: 36)
+            }
+            .accessibilityLabel("搜索")
+
+            Spacer(minLength: 0)
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) { showChrome.toggle() }
+            } label: {
+                Image(systemName: showChrome ? "chevron.up.circle.fill" : "ellipsis.circle.fill")
+                    .font(.system(size: 22, weight: .semibold))
+                    .frame(width: 40, height: 40)
+            }
+            .accessibilityLabel(showChrome ? "收起工具栏" : "展开工具栏")
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .background(theme.card.opacity(0.96))
+    }
+
     private func floatingToolButton(systemName: String, label: String, size: CGFloat = 20, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
