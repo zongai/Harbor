@@ -31,39 +31,18 @@
 
 ---
 
-## 3. SideStore 源（构建成功后默认更新）
+## 3. SideStore 源（仅在 IPA 构建成功后）
 
-**硬性默认：CI 正式 IPA 构建 success → 立刻更新 `sidestore-apps.json` 并 push → 自动触发重建。用户不必再说「更新 sidestore」。**
-- **SideStore 相关**：仅更新 `sidestore-apps.json` / 触发 Rebuild SideStore **不需要** 等 Verify 通过。
-- **Verify 触发范围**：仅当 `Harbor/`、`HarborTests/`、`Harbor.xcodeproj/`、`Package.resolved` / `Package.swift` 变更时运行；单独改 `.github/workflows`、`sidestore-apps.json`、`docs/`、`*.md`、`.harbor-agent/` **不触发** Verify。需要时可用 `workflow_dispatch` 手动跑。
+**硬性默认：仅当「Build Unsigned IPA」workflow **成功结束** 后，才更新 `sidestore-apps.json` 并触发 SideStore 重建。** 用户不必再说「更新 sidestore」。
 
-
-- 仓库根目录：`sidestore-apps.json`（Harbor 单应用条目）。
+- **不再**因单独 push `sidestore-apps.json`、打 tag、或 Verify 而触发 Rebuild SideStore。
 - 工作流：`.github/workflows/rebuild-sidestore.yml`
-  - **触发条件**：任意分支上 **push 且变更路径包含 `sidestore-apps.json`**。
-  - **动作**：用 secret `SIDESTORE_REBUILD_TOKEN` 对 `https://sidestore.zongai.mom/admin/rebuild` 发 `POST`。
-- **默认流程（每次成功出包后，不可省略）**：
-  1. 轮询确认 Build Unsigned IPA **success**，记下 `MARKETING` / `BUILD` / `run_number` / IPA 文件名与 `size`；
-  2. 改写 `sidestore-apps.json` 与最新 IPA 一致（见下）；
-  3. `git commit` + `git push` 当前开发分支 → 自动跑 `Rebuild SideStore Source`；
-  4. 轮询该 workflow 至完成；失败则查 token / 服务端并重试，不要只报「构建成功」却漏源。
-- 字段映射：
-  - `file` = Release 资源名全文（含 `-main` 等后缀）
-  - `version` = `{MARKETING}.{BUILD_PADDED}`（如 `2026.12.26.134`）
-  - `versionDate` = 发布日 `YYYY-MM-DD`
-  - `versionDescription` = 本批 CHANGELOG 用户可见摘要（一两句）
-  - `size` = IPA 字节数（Release asset `size`）
-- 固定字段（勿随意改坏源）：
-  - `bundleIdentifier`: `com.example.Harbor`
-  - `name`: `Harbor`
-  - `developerName`: `zongai`
-  - `iconURL`: `https://raw.githubusercontent.com/zongai/zoo/refs/heads/main/Harbor.png`
-  - `banner`: `https://raw.githubusercontent.com/zongai/zoo/refs/heads/main/banner.png`
-  - `tintColor`: `3478F6`
-  - `minOSVersion`: `17.0`（或与工程部署目标一致时再改）
-- 仅当构建 **失败** 时不要改 sidestore。
+  - **触发**：`workflow_run`（Build Unsigned IPA → `completed` 且 `conclusion == success`），或 `workflow_dispatch` 手动。
+  - **动作**：从最新 Release 的 Harbor IPA 资源同步 `sidestore-apps.json`（file/version/size）→ commit 到构建分支 → `POST https://sidestore.zongai.mom/admin/rebuild`。
+- **Verify 触发范围**：仅当 `Harbor/`、`HarborTests/`、`Harbor.xcodeproj/`、`Package.resolved` / `Package.swift` 变更时运行；单独改 workflows、docs、sidestore **不触发** Verify。
+- 仓库根目录：`sidestore-apps.json`（Harbor 单应用条目）。
+- 仅当 IPA 构建 **失败** 时不更新 SideStore。
 
----
 
 ## 4. SwiftUI / 代码风格
 

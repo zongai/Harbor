@@ -1,21 +1,141 @@
 name: Rebuild SideStore Source
 
+# 仅在正式 IPA 构建成功后执行（或手动）。不再监听 sidestore-apps.json 的 push。
 on:
-  push:
-    paths:
-      - "sidestore-apps.json"
+  workflow_run:
+    workflows: ["Build Unsigned IPA"]
+    types:
+      - completed
+  workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   rebuild:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
-
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # tag 构建时 head_branch 为标签名；尽量落到含该 commit 的分支
+          ref: ${{ github.event.workflow_run.head_branch || github.ref_name }}
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve branch for SideStore commit
+        id: br
+        run: |
+          set -euo pipefail
+          SHA="${{ github.event.workflow_run.head_sha || github.sha }}"
+          echo "Workflow SHA: ${SHA}"
+          git fetch origin --tags --force 2>/dev/null || true
+          BRANCH=""
+          # 优先：包含该 commit 的远程分支（排除 HEAD）
+          BRANCH=$(git branch -r --contains "$SHA" 2>/dev/null \
+            | sed 's|^[* ]*||' | grep '^origin/' | grep -v 'origin/HEAD' \
+            | sed 's|^origin/||' | head -1 || true)
+          if [ -z "$BRANCH" ]; then
+            BRANCH="${{ github.event.repository.default_branch }}"
+            if [ -z "$BRANCH" ]; then BRANCH="main"; fi
+          fi
+          echo "branch=${BRANCH}" >> "$GITHUB_OUTPUT"
+          echo "Using branch: ${BRANCH}"
+          git checkout -B "$BRANCH" "origin/${BRANCH}" 2>/dev/null || git checkout -B "$BRANCH"
+
+      - name: Update sidestore-apps.json from latest Harbor IPA release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import json, os, urllib.request
+          from pathlib import Path
+
+          token = os.environ["GH_TOKEN"]
+          req = urllib.request.Request(
+              "https://api.github.com/repos/zongai/Harbor/releases?per_page=5",
+              headers={
+                  "Authorization": f"Bearer {token}",
+                  "Accept": "application/vnd.github+json",
+                  "User-Agent": "Harbor-SideStore-CI",
+              },
+          )
+          with urllib.request.urlopen(req) as resp:
+              releases = json.load(resp)
+
+          ipa = None
+          tag = None
+          for rel in releases:
+              for a in rel.get("assets") or []:
+                  name = a.get("name") or ""
+                  if name.startswith("Harbor-") and name.endswith(".ipa"):
+                      ipa = a
+                      tag = rel.get("tag_name") or ""
+                      break
+              if ipa:
+                  break
+          if not ipa:
+              raise SystemExit("No Harbor IPA asset found on recent releases")
+
+          name = ipa["name"]
+          size = int(ipa["size"])
+          # Harbor-2026.12.29.141-build277.ipa → version 2026.12.29.141
+          version = name.removeprefix("Harbor-").removesuffix(".ipa")
+          if "-build" in version:
+              version = version.split("-build")[0]
+          if version.endswith("-main"):
+              version = version[: -len("-main")]
+          date = version.rsplit(".", 1)[0] if version.count(".") >= 2 else version
+          # 2026.12.29.141 → date 2026-12-29
+          parts = version.split(".")
+          if len(parts) >= 3 and all(p.isdigit() for p in parts[:3]):
+              version_date = f"{parts[0]}-{parts[1]}-{parts[2]}"
+          else:
+              version_date = date.replace(".", "-")
+
+          path = Path("sidestore-apps.json")
+          data = json.loads(path.read_text())
+          app = data["apps"][0]
+          app["file"] = name
+          app["version"] = version
+          app["versionDate"] = version_date
+          app["size"] = size
+          app["versionDescription"] = (
+              f"{tag or version}：CI 构建成功后自动同步 SideStore 源。"
+          )
+          path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+          print(f"Updated sidestore-apps.json → {name} size={size} version={version}")
+          PY
+
+      - name: Commit SideStore source if changed
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add sidestore-apps.json
+          if git diff --staged --quiet; then
+            echo "sidestore-apps.json unchanged"
+          else
+            git commit -m "chore: SideStore source after successful IPA build"
+            git push origin "HEAD:${{ steps.br.outputs.branch }}"
+          fi
+
       - name: Trigger SideStore Worker rebuild
         env:
           REBUILD_TOKEN: ${{ secrets.SIDESTORE_REBUILD_TOKEN }}
         run: |
+          set -euo pipefail
+          if [ -z "${REBUILD_TOKEN}" ]; then
+            echo "SIDESTORE_REBUILD_TOKEN missing" >&2
+            exit 1
+          fi
           curl --fail-with-body \
             -X POST \
             -H "Authorization: Bearer ${REBUILD_TOKEN}" \
             -H "Content-Type: application/json" \
             https://sidestore.zongai.mom/admin/rebuild
+          echo "SideStore rebuild requested"
