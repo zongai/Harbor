@@ -22,11 +22,43 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # 硬门禁：SideStore / docs / workflows / 仅 md 的变更不跑测试
+      # （弥补 paths 过滤在改 verify.yml 自身或异常 push 时仍启动 workflow 的情况）
+      - name: Gate — only app code runs tests
+        id: gate
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "Manual dispatch — run tests"
+            exit 0
+          fi
+          BEFORE="${{ github.event.before }}"
+          SHA="${{ github.sha }}"
+          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+            FILES=$(git show --pretty='' --name-only "$SHA" || true)
+          else
+            FILES=$(git diff --name-only "$BEFORE" "$SHA" || git show --pretty='' --name-only "$SHA" || true)
+          fi
+          echo "Changed files:"
+          echo "$FILES"
+          if echo "$FILES" | grep -qE '^(Harbor/|HarborTests/|Harbor\.xcodeproj/|Package\.resolved$|Package\.swift$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "App paths changed — run tests"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No app paths (SideStore/docs/CI only) — skip tests"
+          fi
 
       - name: check_sources.py
+        if: steps.gate.outputs.run == 'true'
         run: python3 .harbor-agent/check_sources.py
 
       - name: Select Xcode
+        if: steps.gate.outputs.run == 'true'
         run: |
           for p in \
             /Applications/Xcode_16.4.app/Contents/Developer \
@@ -41,6 +73,7 @@ jobs:
           xcodebuild -version
 
       - name: Resolve simulator destination
+        if: steps.gate.outputs.run == 'true'
         id: sim
         run: |
           DEST=$(python3 <<'PY'
@@ -89,6 +122,7 @@ jobs:
           echo "Using destination: $DEST"
 
       - name: Resolve Swift packages
+        if: steps.gate.outputs.run == 'true'
         run: |
           set -o pipefail
           xcodebuild -resolvePackageDependencies \
@@ -96,6 +130,7 @@ jobs:
             -scheme Harbor
 
       - name: xcodebuild test
+        if: steps.gate.outputs.run == 'true'
         run: |
           set -o pipefail
           xcodebuild test \
@@ -107,7 +142,7 @@ jobs:
             2>&1 | tee "${RUNNER_TEMP}/xcodebuild-test.log"
 
       - name: Summarize test results
-        if: always()
+        if: always() && steps.gate.outputs.run == 'true'
         run: |
           if [ -f "${RUNNER_TEMP}/xcodebuild-test.log" ]; then
             echo "==== suite lines ===="
@@ -117,7 +152,7 @@ jobs:
           fi
 
       - name: Upload test log
-        if: always()
+        if: always() && steps.gate.outputs.run == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: xcodebuild-test-log
