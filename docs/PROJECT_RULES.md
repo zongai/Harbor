@@ -39,7 +39,8 @@
 - 工作流：`.github/workflows/rebuild-sidestore.yml`
   - **触发**：`workflow_run`（Build Unsigned IPA → `completed` 且 `conclusion == success`），或 `workflow_dispatch` 手动。
   - **动作**：从最新 Release 的 Harbor IPA 资源同步 `sidestore-apps.json`（file/version/size）→ commit 到构建分支 → `POST https://sidestore.zongai.mom/admin/rebuild`。
-- **Verify 触发范围**：仅当 `Harbor/`、`HarborTests/`、`Harbor.xcodeproj/`、`Package.resolved` / `Package.swift` 变更时运行。
+- **Verify 触发范围**：仅功能开发改 `Harbor/`、`HarborTests/`、`Package.*` 时运行。
+- **构建时不跑 Verify**：`chore: bump build`、打 tag、仅改 `project.pbxproj` 版本号不触发；新功能验证代码时再跑（或 `workflow_dispatch`）。
 - **SideStore 相关变更不得触发 Verify**：`sidestore-apps.json`、`.github/workflows/rebuild-sidestore.yml`、仅文档/CI 的 push 均不在 Verify `paths` 内；Rebuild SideStore 成功后的自动 commit 也不触发 Verify。
 - 仓库根目录：`sidestore-apps.json`（Harbor 单应用条目）。
 - 仅当 IPA 构建 **失败** 时不更新 SideStore。

@@ -5,12 +5,11 @@ on:
     branches:
       - "feature/harbor-refactor"
       - "ai/**"
-    # 仅应用代码变更才跑。SideStore / workflows / docs / md 一律不触发。
-    # 注意：不可与 paths-ignore 同时使用（GitHub 会行为不定）。
+    # 仅功能开发改应用源码时跑。构建升版本 / SideStore / CI / docs 不触发。
+    # 不含 Harbor.xcodeproj（避免 chore: bump 触发）。验收可用 workflow_dispatch。
     paths:
       - "Harbor/**"
       - "HarborTests/**"
-      - "Harbor.xcodeproj/**"
       - "Package.resolved"
       - "Package.swift"
   workflow_dispatch:
@@ -27,13 +26,20 @@ jobs:
 
       # 硬门禁：SideStore / docs / workflows / 仅 md 的变更不跑测试
       # （弥补 paths 过滤在改 verify.yml 自身或异常 push 时仍启动 workflow 的情况）
-      - name: Gate — only app code runs tests
+      - name: Gate — feature code only (skip builds / SideStore)
         id: gate
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "Manual dispatch — run tests"
+            exit 0
+          fi
+          MSG=$(git log -1 --pretty=%B "${{ github.sha }}" 2>/dev/null || true)
+          echo "Commit message: $MSG"
+          if echo "$MSG" | grep -qiE 'chore: bump build|SideStore|\[skip verify\]|\[skip ci\]'; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Build/SideStore/skip commit — skip tests"
             exit 0
           fi
           BEFORE="${{ github.event.before }}"
@@ -45,12 +51,12 @@ jobs:
           fi
           echo "Changed files:"
           echo "$FILES"
-          if echo "$FILES" | grep -qE '^(Harbor/|HarborTests/|Harbor\.xcodeproj/|Package\.resolved$|Package\.swift$)'; then
+          if echo "$FILES" | grep -qE '^(Harbor/|HarborTests/|Package\.resolved$|Package\.swift$)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "App paths changed — run tests"
+            echo "Feature source changed — run tests"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "No app paths (SideStore/docs/CI only) — skip tests"
+            echo "No Harbor/HarborTests source — skip tests"
           fi
 
       - name: check_sources.py
