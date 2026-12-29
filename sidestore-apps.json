@@ -1,7 +1,7 @@
 {
   "apps": [
     {
-      "file": "Harbor-2026.12.29.141-build277.ipa",
+      "file": "Harbor-2026.12.29.142-build278.ipa",
       "bundleIdentifier": "com.example.Harbor",
       "name": "Harbor",
       "developerName": "zongai",
@@ -10,11 +10,11 @@
       "iconURL": "https://raw.githubusercontent.com/zongai/zoo/refs/heads/main/Harbor.png",
       "banner": "https://raw.githubusercontent.com/zongai/zoo/refs/heads/main/banner.png",
       "tintColor": "3478F6",
-      "version": "2026.12.29.141",
+      "version": "2026.12.29.142",
       "versionDate": "2026-12-29",
-      "versionDescription": "v2026.12.29.141 (build 277)：Readium 书签/高亮入口与热区、Edge TTS 重试、书架长按菜单修复。",
+      "versionDescription": "v2026.12.29.142 (build 278)：Readium 常驻工具条、翻译弹窗回退、书架封面菜单、Edge TTS 清洗。",
       "minOSVersion": "17.0",
-      "size": 14833093
+      "size": 14840623
     }
   ]
 }
