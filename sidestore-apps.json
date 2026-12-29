@@ -12,7 +12,7 @@
       "tintColor": "3478F6",
       "version": "2026.12.29.142",
       "versionDate": "2026-12-29",
-      "versionDescription": "v2026.12.29.142 (build 278)：Readium 常驻工具条、翻译弹窗回退、书架封面菜单、Edge TTS 清洗。",
+      "versionDescription": "v2026.12.29.142-build278：CI 构建成功后自动同步 SideStore 源。",
       "minOSVersion": "17.0",
       "size": 14840623
     }
