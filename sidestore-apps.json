@@ -12,7 +12,7 @@
       "tintColor": "3478F6",
       "version": "2026.12.29.143",
       "versionDate": "2026-12-29",
-      "versionDescription": "v2026.12.29.143 (build 279)：Edge TTS 改用 SwiftEdgeTTS 1.4+。",
+      "versionDescription": "v2026.12.29.143-build279：CI 构建成功后自动同步 SideStore 源。",
       "minOSVersion": "17.0",
       "size": 14908880
     }
