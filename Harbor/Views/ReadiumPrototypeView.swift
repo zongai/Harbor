@@ -129,7 +129,7 @@ struct ReadiumPrototypeView: View {
                         }
                         Divider()
                         Button {
-                            Task { await translateCurrentChapter() }
+                            Task { await translateVisibleChapter() }
                         } label: {
                             Label("翻译当前章节", systemImage: "character.book.closed")
                         }
