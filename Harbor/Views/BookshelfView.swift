@@ -43,20 +43,18 @@ struct BookshelfView: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 12) {
                                 ForEach(recentBooks) { book in
-                                    Button {
-                                        openBook(book)
-                                    } label: {
-                                        BookGridCell(
-                                            book: book,
-                                            batchProgress: batchProgress(for: book.id),
-                                            batchText: batchText(for: book.id),
-                                            onCancelBatch: batchWorkingBookID == book.id ? cancelBatch : nil,
-                                            compact: true
-                                        )
-                                    }
-                                    .buttonStyle(.plain)
+                                    BookGridCell(
+                                        book: book,
+                                        batchProgress: batchProgress(for: book.id),
+                                        batchText: batchText(for: book.id),
+                                        onCancelBatch: batchWorkingBookID == book.id ? cancelBatch : nil,
+                                        compact: true
+                                    )
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { openBook(book) }
                                     .contextMenu { bookContextMenu(book) }
                                     .accessibilityLabel(book.title)
+                                    .accessibilityAddTraits(.isButton)
                                 }
                             }
                             .padding(.vertical, 4)
@@ -273,19 +271,19 @@ struct BookshelfView: View {
     @ViewBuilder
     private func bookGridLink(_ book: Book) -> some View {
         let isWorking = batchWorkingBookID == book.id
-        Button {
-            openBook(book)
-        } label: {
-            BookGridCell(
-                book: book,
-                batchProgress: batchProgress(for: book.id),
-                batchText: batchText(for: book.id),
-                onCancelBatch: isWorking ? cancelBatch : nil
-            )
-        }
-        .buttonStyle(.plain)
+        // List + LazyVGrid 里用 Button 包一层时，长按常落在整行/第一本；
+        // 改为 contentShape + onTapGesture + contextMenu 绑在单元格本身。
+        BookGridCell(
+            book: book,
+            batchProgress: batchProgress(for: book.id),
+            batchText: batchText(for: book.id),
+            onCancelBatch: isWorking ? cancelBatch : nil
+        )
+        .contentShape(Rectangle())
+        .onTapGesture { openBook(book) }
         .contextMenu { bookContextMenu(book) }
         .accessibilityLabel(book.title)
+        .accessibilityAddTraits(.isButton)
     }
 
     /// 进入阅读：立即 push，并后台预热当前章 HTML

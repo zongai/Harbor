@@ -73,7 +73,7 @@ struct ReadiumPrototypeView: View {
         coreStack
         .navigationTitle(showChrome || !showReader ? "Readium 原型" : "")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(showChrome || !showReader ? .visible : .hidden, for: .navigationBar)
+        .toolbar(.visible, for: .navigationBar)
         // 隐藏时靠右上浮动按钮恢复；见 ZStack
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -106,12 +106,9 @@ struct ReadiumPrototypeView: View {
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                if publication != nil, !lastLocatorJSON.isEmpty {
+                if publication != nil {
                     Button {
-                        let label = locationSummary.isEmpty ? "书签" : String(locationSummary.prefix(80))
-                        _ = BookBookmarkStore.add(bookID: book.id, title: label, locatorJSON: lastLocatorJSON)
-                        bookmarks = BookBookmarkStore.load(bookID: book.id)
-                        bookmarkHint = "已保存书签（共 \(bookmarks.count)）"
+                        addBookmarkAtCurrentLocation()
                     } label: {
                         Image(systemName: "bookmark")
                     }
@@ -214,6 +211,12 @@ struct ReadiumPrototypeView: View {
                                     Button("笔记") {
                                         editingHighlight = h
                                         editingNote = h.note
+                                    }
+                                    .font(AppTypography.caption())
+                                    Button("删除", role: .destructive) {
+                                        BookHighlightStore.remove(bookID: book.id, id: h.id)
+                                        highlights = BookHighlightStore.load(bookID: book.id)
+                                        bookmarkHint = "已删除高亮（剩余 \(highlights.count)）"
                                     }
                                     .font(AppTypography.caption())
                                 }
@@ -404,6 +407,12 @@ struct ReadiumPrototypeView: View {
                 speechSynthesizer.stopSpeaking(at: .immediate)
             }
         }
+        .onChange(of: ttsMode) { _, _ in
+            // 切换原文/译文/双语：若正在播则按新模式从头重开
+            if bookTTS.isPlaying || bookTTS.isLoading {
+                toggleEdgeTTS(forceFromStart: true)
+            }
+        }
     }
 
     @ViewBuilder
@@ -430,51 +439,38 @@ struct ReadiumPrototypeView: View {
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                    // 工具栏隐藏后仍可唤回（WebView 会吃掉 simultaneousGesture）
+                    // 工具栏隐藏：浮动按钮（高 zIndex，大热区）
                     if !showChrome {
                         VStack {
-                            HStack(spacing: 10) {
-                                Spacer()
-                                Button {
+                            HStack(spacing: 12) {
+                                Spacer(minLength: 0)
+                                floatingToolButton(systemName: "bookmark", label: "添加书签") {
+                                    addBookmarkAtCurrentLocation()
+                                }
+                                floatingToolButton(systemName: "bookmark.fill", label: "书签列表") {
                                     bookmarks = BookBookmarkStore.load(bookID: book.id)
                                     showBookmarks = true
                                     showChrome = true
-                                } label: {
-                                    Image(systemName: "bookmark.fill")
-                                        .font(.system(size: 18, weight: .semibold))
-                                        .foregroundStyle(.primary)
-                                        .padding(10)
-                                        .background(.ultraThinMaterial, in: Circle())
                                 }
-                                .accessibilityLabel("书签")
-                                Button {
+                                floatingToolButton(systemName: "pencil.tip.crop.circle", label: "高亮列表") {
+                                    highlights = BookHighlightStore.load(bookID: book.id)
+                                    showHighlights = true
+                                    showChrome = true
+                                }
+                                floatingToolButton(systemName: "magnifyingglass", label: "搜索") {
                                     showSearch = true
                                     showChrome = true
-                                } label: {
-                                    Image(systemName: "magnifyingglass")
-                                        .font(.system(size: 18, weight: .semibold))
-                                        .foregroundStyle(.primary)
-                                        .padding(10)
-                                        .background(.ultraThinMaterial, in: Circle())
                                 }
-                                .accessibilityLabel("搜索")
-                                Button {
+                                floatingToolButton(systemName: "ellipsis.circle.fill", label: "显示工具栏", size: 30) {
                                     withAnimation(.easeInOut(duration: 0.15)) { showChrome = true }
-                                } label: {
-                                    Image(systemName: "ellipsis.circle.fill")
-                                        .font(.system(size: 28))
-                                        .symbolRenderingMode(.hierarchical)
-                                        .foregroundStyle(.primary)
-                                        .padding(10)
-                                        .background(.ultraThinMaterial, in: Circle())
                                 }
-                                .accessibilityLabel("显示工具栏")
                             }
-                            .padding(.trailing, 12)
-                            .padding(.top, 8)
-                            Spacer()
+                            .padding(.trailing, 10)
+                            .padding(.top, 6)
+                            Spacer(minLength: 0)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .zIndex(50)
                         .allowsHitTesting(true)
                     }
 
@@ -598,7 +594,7 @@ struct ReadiumPrototypeView: View {
                     .foregroundStyle(theme.accent)
                     .lineLimit(2)
             }
-            Text("点右上「⋯」可恢复工具栏；长按选字后用「高亮」")
+            Text("书签：导航栏空心书签=添加，实心=列表；高亮：长按选字后点高亮，列表可删除")
                 .font(AppTypography.caption())
                 .foregroundStyle(theme.muted.opacity(0.8))
         }
@@ -672,7 +668,7 @@ struct ReadiumPrototypeView: View {
                     if bookTTS.isLoading {
                         ProgressView()
                     } else {
-                        Text(bookTTS.isPlaying ? "停止 Edge TTS" : "Edge TTS 朗读本章")
+                        Text(bookTTS.isPlaying ? "停止 Edge TTS" : "Edge TTS 朗读本章（\(ttsMode.title)）")
                     }
                 }
                 .disabled(publication == nil && !bookTTS.isPlaying)
@@ -844,38 +840,52 @@ struct ReadiumPrototypeView: View {
         return (chapterID, base, html)
     }
 
-    private func toggleEdgeTTS() {
+    private func toggleEdgeTTS(forceFromStart: Bool = false) {
         if bookTTS.isPlaying || bookTTS.isLoading {
             bookTTS.stop()
-            return
+            if !forceFromStart { return }
         }
-        // 停掉系统 TTS 避免双开
         if speechSynthesizer.isSpeaking {
             speechSynthesizer.stopSpeaking(at: .immediate)
             isSpeakingPreview = false
         }
         guard let resolved = resolveCurrentChapter() else {
-            bookTTS.errorMessage = "无法定位当前章节 HTML"
+            bookTTS.errorMessage = "无法定位当前章节 HTML，请先在正文中翻页定位"
             return
         }
         let translation = BookTranslationService.load(bookID: book.id, chapterID: resolved.id)
         let mode = ttsMode
         if mode != .original, translation == nil || translation?.status != .done {
-            bookTTS.errorMessage = "译文模式需先完成「翻译当前章节」"
+            bookTTS.errorMessage = "译文/双语需先点「翻译当前章节」成功后再朗读"
             return
         }
+        // EPUB 噪声标签：先抽纯文本再包成简单 HTML，降低 Edge 合成失败
+        let plain = ReadiumContentExtract.stripHTML(resolved.html)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !plain.isEmpty else {
+            bookTTS.errorMessage = "本章没有可朗读的文本"
+            return
+        }
+        let safeHTML = plain
+            .components(separatedBy: CharacterSet.newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .prefix(400)
+            .map { "<p>\($0)</p>" }
+            .joined(separator: "\n")
+        bookTTS.errorMessage = nil
         bookTTS.playbackRate = store.ttsRate
         bookTTS.continuousChapterPlay = false
         bookTTS.toggleContent(
             bookID: book.id,
             chapterID: resolved.id,
             mode: mode,
-            html: resolved.html,
-            translation: translation,
+            html: safeHTML,
+            translation: mode == .original ? nil : translation,
             voice: store.ttsVoice.isEmpty ? nil : store.ttsVoice,
             rate: store.ttsRate,
-            resumeFromSaved: true,
-            forceFromStart: false
+            resumeFromSaved: !forceFromStart,
+            forceFromStart: forceFromStart
         )
     }
 
@@ -1069,6 +1079,37 @@ struct ReadiumPrototypeView: View {
         _ = BookHighlightStore.add(bookID: book.id, locatorJSON: json)
         highlights = BookHighlightStore.load(bookID: book.id)
         bookmarkHint = "已从选区添加高亮（共 \(highlights.count)）"
+    }
+
+
+    @ViewBuilder
+    private func floatingToolButton(systemName: String, label: String, size: CGFloat = 20, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: size, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 44, height: 44)
+                .background(.ultraThinMaterial, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private func addBookmarkAtCurrentLocation() {
+        var json = lastLocatorJSON
+        if json.isEmpty, let loc = initialLocator {
+            json = (try? loc.jsonString()) ?? ""
+        }
+        guard !json.isEmpty else {
+            bookmarkHint = "尚未获得阅读位置，请先翻页或等待定位"
+            return
+        }
+        let label = locationSummary.isEmpty ? "书签" : String(locationSummary.prefix(80))
+        _ = BookBookmarkStore.add(bookID: book.id, title: label, locatorJSON: json)
+        bookmarks = BookBookmarkStore.load(bookID: book.id)
+        bookmarkHint = "已保存书签（共 \(bookmarks.count)）"
+        showChrome = true
     }
 
     private func scheduleSave(_ locator: Locator) {

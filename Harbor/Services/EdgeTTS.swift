@@ -72,13 +72,28 @@ enum EdgeTTS {
         var audio = Data()
         for chunk in chunks {
             if isCancelled?() == true { throw TTSError.cancelled }
-            let part = try await synthesizeChunk(
-                text: chunk,
-                voice: voice,
-                rate: rate,
-                pitch: pitch,
-                volume: volume
-            )
+            var part: Data
+            do {
+                part = try await synthesizeChunk(
+                    text: chunk,
+                    voice: voice,
+                    rate: rate,
+                    pitch: pitch,
+                    volume: volume
+                )
+            } catch {
+                // 偶发「服务器发出错误响应」：退避后重试一次
+                if isCancelled?() == true { throw TTSError.cancelled }
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                if isCancelled?() == true { throw TTSError.cancelled }
+                part = try await synthesizeChunk(
+                    text: chunk,
+                    voice: voice,
+                    rate: rate,
+                    pitch: pitch,
+                    volume: volume
+                )
+            }
             audio.append(part)
         }
         guard !audio.isEmpty else { throw TTSError.noAudio }
