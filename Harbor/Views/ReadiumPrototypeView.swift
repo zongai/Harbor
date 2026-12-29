@@ -4,7 +4,7 @@ import ReadiumShared
 import ReadiumStreamer
 import ReadiumNavigator
 
-/// E1 调试入口：打开本地 EPUB，展示元数据 / 目录，并嵌入 Readium 导航器（非正式阅读器）
+/// Readium 阅读器：目录、正文、书签/高亮、翻译与 Edge TTS。
 struct ReadiumPrototypeView: View {
     let book: Book
     @Environment(\.theme) private var theme
@@ -72,7 +72,7 @@ struct ReadiumPrototypeView: View {
 
     private var decoratedStack: some View {
         coreStack
-        .navigationTitle(showChrome || !showReader ? "Readium 原型" : "")
+        .navigationTitle(showReader ? (title.isEmpty ? book.title : title) : "目录")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         // 隐藏时靠右上浮动按钮恢复；见 ZStack
@@ -92,56 +92,56 @@ struct ReadiumPrototypeView: View {
                     } label: {
                         Image(systemName: "magnifyingglass")
                     }
-                    .accessibilityLabel("全文搜索")
+                    .accessibilityLabel("搜索")
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 if publication != nil {
-                    Button {
-                        bookmarks = BookBookmarkStore.load(bookID: book.id)
-                        showBookmarks = true
-                    } label: {
-                        Image(systemName: "bookmark.fill")
-                    }
-                    .accessibilityLabel("书签列表")
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                if publication != nil {
-                    Button {
-                        addBookmarkAtCurrentLocation()
-                    } label: {
-                        Image(systemName: "bookmark")
-                    }
-                    .accessibilityLabel("添加书签")
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                if publication != nil {
-                    Button {
-                        let before = highlights.count
-                        requestHighlightTick += 1
-                        Task { @MainActor in
-                            try? await Task.sleep(nanoseconds: 300_000_000)
-                            if highlights.count == before {
-                                bookmarkHint = "请先长按选中文字，再用选区菜单「高亮」或本按钮"
+                    Menu {
+                        Button {
+                            addBookmarkAtCurrentLocation()
+                        } label: {
+                            Label("添加书签", systemImage: "bookmark")
+                        }
+                        Button {
+                            bookmarks = BookBookmarkStore.load(bookID: book.id)
+                            showBookmarks = true
+                        } label: {
+                            Label("书签列表", systemImage: "bookmark.fill")
+                        }
+                        Button {
+                            highlights = BookHighlightStore.load(bookID: book.id)
+                            showHighlights = true
+                        } label: {
+                            Label("高亮列表", systemImage: "highlighter")
+                        }
+                        Button {
+                            let before = highlights.count
+                            requestHighlightTick += 1
+                            Task { @MainActor in
+                                try? await Task.sleep(nanoseconds: 300_000_000)
+                                if highlights.count == before {
+                                    bookmarkHint = "请先长按选中文字，再使用选区菜单「高亮」"
+                                }
                             }
+                        } label: {
+                            Label("高亮选区", systemImage: "pencil.tip")
+                        }
+                        Divider()
+                        Button {
+                            Task { await translateCurrentChapter() }
+                        } label: {
+                            Label("翻译当前章节", systemImage: "character.book.closed")
+                        }
+                        Button {
+                            showChrome = true
+                        } label: {
+                            Label("朗读与排版", systemImage: "textformat.size")
                         }
                     } label: {
-                        Image(systemName: "highlighter")
+                        Image(systemName: "ellipsis.circle")
                     }
-                    .accessibilityLabel("在当前位置添加高亮记录")
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                if publication != nil {
-                    Button {
-                        highlights = BookHighlightStore.load(bookID: book.id)
-                        showHighlights = true
-                    } label: {
-                        Image(systemName: "list.bullet.rectangle")
-                    }
-                    .accessibilityLabel("高亮与笔记列表")
+                    .accessibilityLabel("更多")
                 }
             }
         }
@@ -589,7 +589,7 @@ struct ReadiumPrototypeView: View {
                     .foregroundStyle(theme.accent)
                     .lineLimit(2)
             }
-            Text("书签：导航栏空心书签=添加，实心=列表；高亮：长按选字后点高亮，列表可删除")
+            Text("更多菜单可添加书签与查看高亮；正文长按可选「高亮」。")
                 .font(AppTypography.caption())
                 .foregroundStyle(theme.muted.opacity(0.8))
         }
@@ -605,14 +605,14 @@ struct ReadiumPrototypeView: View {
                     .font(AppTypography.body())
                     .foregroundStyle(theme.muted)
             }
-            Section("E5 / E6 脚手架") {
+            Section("工具") {
                 Button {
                     Task { await extractText() }
                 } label: {
                     if isExtracting {
                         ProgressView()
                     } else {
-                        Text("提取全书文本预览（E5）")
+                        Text("提取全书文本预览")
                     }
                 }
                 .disabled(publication == nil || isExtracting)
@@ -622,7 +622,7 @@ struct ReadiumPrototypeView: View {
                         .foregroundStyle(theme.muted)
                         .lineLimit(8)
                 }
-                Button("保存阅读状态快照（E6）") {
+                Button("保存阅读进度快照") {
                     let s = ReadiumStateSync.saveSnapshot(bookID: book.id)
                     bookmarkHint = "已保存快照 \(s.updatedAt.formatted(date: .omitted, time: .standard))"
                 }
@@ -632,7 +632,7 @@ struct ReadiumPrototypeView: View {
                     if isTranslatingPreview {
                         ProgressView()
                     } else {
-                        Text("翻译提取预览（前 800 字）")
+                        Text("翻译文本预览")
                     }
                 }
                 .disabled(extractPreview.isEmpty || isTranslatingPreview)
@@ -694,7 +694,7 @@ struct ReadiumPrototypeView: View {
                         .foregroundStyle(theme.text)
                         .lineLimit(12)
                 }
-                Text("Edge TTS 与经典引擎共用段落缓存；朗读时会在正文下划线跟读当前段。")
+                Text("与经典引擎共用语音缓存；朗读时跟读高亮当前段。")
                     .font(AppTypography.caption())
                     .foregroundStyle(theme.muted)
             }
@@ -1072,7 +1072,7 @@ struct ReadiumPrototypeView: View {
             }
             publication = pub
             let restored = initialLocator != nil ? "；已恢复 Locator" : ""
-            status = "已打开（Readium \(ReadiumLinkage.toolkitVersionHint)）\(restored)"
+            status = "已打开\(restored)"
         } catch {
             status = "打开失败：\(error.localizedDescription)"
         }
@@ -1101,56 +1101,49 @@ struct ReadiumPrototypeView: View {
 
     /// 阅读页常驻工具条（在 WebView 外，保证可点）
     private var readerChromeBar: some View {
-        HStack(spacing: 10) {
-            Button {
-                addBookmarkAtCurrentLocation()
-            } label: {
-                Image(systemName: "bookmark")
-                    .frame(width: 36, height: 36)
-            }
-            .accessibilityLabel("添加书签")
-
-            Button {
+        HStack(spacing: 4) {
+            chromeIconButton("bookmark", "添加书签") { addBookmarkAtCurrentLocation() }
+            chromeIconButton("bookmark.fill", "书签") {
                 bookmarks = BookBookmarkStore.load(bookID: book.id)
                 showBookmarks = true
-            } label: {
-                Image(systemName: "bookmark.fill")
-                    .frame(width: 36, height: 36)
             }
-            .accessibilityLabel("书签列表")
-
-            Button {
+            chromeIconButton("highlighter", "高亮") {
                 highlights = BookHighlightStore.load(bookID: book.id)
                 showHighlights = true
-            } label: {
-                Image(systemName: "pencil.tip.crop.circle")
-                    .frame(width: 36, height: 36)
             }
-            .accessibilityLabel("高亮列表")
-
-            Button {
-                showSearch = true
-            } label: {
-                Image(systemName: "magnifyingglass")
-                    .frame(width: 36, height: 36)
+            chromeIconButton("speaker.wave.2.fill", "朗读") {
+                withAnimation { showChrome = true }
             }
-            .accessibilityLabel("搜索")
-
             Spacer(minLength: 0)
-
+            if !locationSummary.isEmpty {
+                Text(locationSummary)
+                    .font(AppTypography.caption())
+                    .foregroundStyle(theme.muted)
+                    .lineLimit(1)
+            }
             Button {
                 withAnimation(.easeInOut(duration: 0.15)) { showChrome.toggle() }
             } label: {
-                Image(systemName: showChrome ? "chevron.up.circle.fill" : "ellipsis.circle.fill")
-                    .font(.system(size: 22, weight: .semibold))
-                    .frame(width: 40, height: 40)
+                Image(systemName: showChrome ? "chevron.up.circle.fill" : "slider.horizontal.3")
+                    .font(.system(size: 20, weight: .semibold))
+                    .frame(width: 40, height: 36)
             }
-            .accessibilityLabel(showChrome ? "收起工具栏" : "展开工具栏")
+            .accessibilityLabel(showChrome ? "收起工具" : "排版与朗读")
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 4)
-        .background(theme.card.opacity(0.96))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.bar)
+    }
+
+    private func chromeIconButton(_ systemName: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 17, weight: .medium))
+                .frame(width: 40, height: 36)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(label)
     }
 
     private func floatingToolButton(systemName: String, label: String, size: CGFloat = 20, action: @escaping () -> Void) -> some View {

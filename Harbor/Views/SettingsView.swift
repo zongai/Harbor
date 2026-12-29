@@ -915,7 +915,7 @@ struct BookReadingModeSettingsView: View {
                         Text(engine.displayName).tag(engine)
                     }
                 }
-                Text("实验引擎基于 Readium 3.11；翻译与朗读仍以经典阅读器为准。")
+                Text("默认使用 Readium 3.11。可切回经典阅读器；书籍进度与书签按引擎分别保存。")
                     .font(AppTypography.caption())
                     .foregroundStyle(theme.muted)
 

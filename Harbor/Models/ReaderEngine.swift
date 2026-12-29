@@ -1,16 +1,16 @@
 import Foundation
 
-/// E2：阅读引擎选择。默认旧版，直到 E5 验收后才可改默认。
+/// 阅读引擎。默认 Readium；经典引擎仍可选。
 enum ReaderEngine: String, CaseIterable, Identifiable, Sendable {
-    case legacy
     case readium
+    case legacy
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
+        case .readium: return "Readium 阅读器"
         case .legacy: return "经典阅读器"
-        case .readium: return "Readium 引擎（实验）"
         }
     }
 
@@ -19,7 +19,9 @@ enum ReaderEngine: String, CaseIterable, Identifiable, Sendable {
     static var current: ReaderEngine {
         get {
             let raw = AppStorageEnvironment.defaults.string(forKey: defaultsKey) ?? ""
-            return ReaderEngine(rawValue: raw) ?? .legacy
+            // 无设置时默认 Readium；旧值 legacy / readium 仍有效
+            if raw.isEmpty { return .readium }
+            return ReaderEngine(rawValue: raw) ?? .readium
         }
         set {
             AppStorageEnvironment.defaults.set(newValue.rawValue, forKey: defaultsKey)

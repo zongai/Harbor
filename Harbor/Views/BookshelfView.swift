@@ -358,7 +358,7 @@ struct BookshelfView: View {
         Button {
             prototypeBook = book
         } label: {
-            Label("Readium 原型…", systemImage: "eyeglasses")
+            Label("用 Readium 打开", systemImage: "book")
         }
         Divider()
 
