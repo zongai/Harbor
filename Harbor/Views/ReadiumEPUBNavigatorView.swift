@@ -17,6 +17,8 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
     var onExternalURL: ((URL) -> Void)?
     var onNote: ((String, String) -> Void)?
     var highlightsToApply: [BookHighlight] = []
+    /// Edge TTS 当前段：在正文中搜索并临时高亮（跟读）
+    var ttsFollowText: String = ""
     /// 选区菜单创建高亮
     var onHighlightFromSelection: ((Locator) -> Void)?
     @Binding var requestHighlightTick: Int
@@ -79,6 +81,7 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
         )
         navigator.submitPreferences(preferences)
         context.coordinator.applyHighlights(highlightsToApply, on: navigator)
+        context.coordinator.applyTTSFollow(ttsFollowText, on: navigator, publication: publication)
 
         if context.coordinator.lastHighlightTick != requestHighlightTick {
             context.coordinator.lastHighlightTick = requestHighlightTick
@@ -156,6 +159,50 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
             guard let navigator, let selection = navigator.currentSelection else { return }
             onHighlightFromSelection?(selection.locator)
             navigator.clearSelection()
+        }
+
+
+        private var ttsFollowTask: Task<Void, Never>?
+        private var lastTTSFollowQuery: String = ""
+
+        func applyTTSFollow(_ text: String, on navigator: EPUBNavigatorViewController, publication: Publication) {
+            let q = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
+            if q.isEmpty {
+                ttsFollowTask?.cancel()
+                lastTTSFollowQuery = ""
+                navigator.apply(decorations: [], in: "tts-follow")
+                return
+            }
+            if q == lastTTSFollowQuery { return }
+            lastTTSFollowQuery = q
+            ttsFollowTask?.cancel()
+            ttsFollowTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 80_000_000)
+                guard !Task.isCancelled else { return }
+                do {
+                    let iterator = try await publication.search(query: q).get()
+                    var locs: [Locator] = []
+                    if let page = try await iterator.next().get() {
+                        locs = Array(page.locators.prefix(1))
+                    }
+                    guard !Task.isCancelled else { return }
+                    let decorations = locs.enumerated().map { i, loc in
+                        Decoration(
+                            id: "tts-\(i)",
+                            locator: loc,
+                            style: .highlight(tint: .systemOrange)
+                        )
+                    }
+                    navigator.apply(decorations: decorations, in: "tts-follow")
+                    if let first = locs.first {
+                        _ = try? await navigator.go(to: first)
+                    }
+                } catch {
+                    #if DEBUG
+                    print("TTS follow search failed: \(error)")
+                    #endif
+                }
+            }
         }
 
         func applyHighlights(_ highlights: [BookHighlight], on navigator: EPUBNavigatorViewController) {

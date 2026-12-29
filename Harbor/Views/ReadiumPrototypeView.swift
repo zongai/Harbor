@@ -452,6 +452,7 @@ struct ReadiumPrototypeView: View {
                         onExternalURL: { pendingExternalURL = $0 },
                         onNote: { footnoteContent = $0; footnoteTitle = $1 },
                         highlightsToApply: highlights,
+                        ttsFollowText: (bookTTS.isPlaying || bookTTS.isLoading) ? bookTTS.currentSegmentText : "",
                         onHighlightFromSelection: handleHighlightFromSelection,
                         requestHighlightTick: $requestHighlightTick
                     )
@@ -680,7 +681,7 @@ struct ReadiumPrototypeView: View {
                         .foregroundStyle(theme.text)
                         .lineLimit(12)
                 }
-                Text("Edge TTS 与经典引擎共用段落缓存；跟读高亮仍在完善。")
+                Text("Edge TTS 与经典引擎共用段落缓存；朗读时会在正文下划线跟读当前段。")
                     .font(AppTypography.caption())
                     .foregroundStyle(theme.muted)
             }
