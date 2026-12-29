@@ -35,6 +35,7 @@ struct ReadiumPrototypeView: View {
     @State private var isTranslatingChapter = false
     @State private var chapterTranslationStatus = ""
     @State private var chapterBilingualHTML = ""
+    @State private var chapterTranslationLines: [String] = []
     @State private var showChapterTranslation = false
     @State private var translationPreview: String = ""
     @State private var isSpeakingPreview: Bool = false
@@ -386,21 +387,33 @@ struct ReadiumPrototypeView: View {
         .sheet(isPresented: $showChapterTranslation) {
             NavigationStack {
                 ScrollView {
-                    Group {
-                        let plain = Self.stripHTML(chapterBilingualHTML)
-                        if plain.isEmpty {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(chapterTranslationStatus.isEmpty ? "暂无译文内容" : chapterTranslationStatus)
+                    VStack(alignment: .leading, spacing: 12) {
+                        if !chapterTranslationStatus.isEmpty {
+                            Text(chapterTranslationStatus)
+                                .font(AppTypography.caption())
+                                .foregroundStyle(.secondary)
+                        }
+                        if !chapterTranslationLines.isEmpty {
+                            ForEach(Array(chapterTranslationLines.enumerated()), id: \.offset) { _, line in
+                                Text(line)
                                     .font(AppTypography.body())
-                                    .foregroundStyle(.secondary)
-                                Text("翻译状态有内容但正文为空时，请关闭后重试「翻译当前章节」。")
-                                    .font(AppTypography.caption())
-                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         } else {
-                            Text(plain)
-                                .font(AppTypography.body())
-                                .textSelection(.enabled)
+                            let plain = Self.stripHTML(chapterBilingualHTML)
+                            if !plain.isEmpty {
+                                Text(plain)
+                                    .font(AppTypography.body())
+                                    .textSelection(.enabled)
+                            } else if !translationPreview.isEmpty {
+                                Text(translationPreview)
+                                    .font(AppTypography.body())
+                                    .textSelection(.enabled)
+                            } else {
+                                Text("暂无译文。请确认已完成「翻译当前章节」，且本章有正文。")
+                                    .font(AppTypography.body())
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -969,10 +982,16 @@ struct ReadiumPrototypeView: View {
         if let cached = BookTranslationService.load(bookID: book.id, chapterID: chapterID),
            cached.status == .done, !cached.paragraphs.isEmpty {
             chapterBilingualHTML = cached.bilingualHTML
-            chapterTranslationStatus = "已用缓存译文"
-            translationPreview = String(Self.stripHTML(cached.bilingualHTML).prefix(2000))
+            chapterTranslationStatus = "已用缓存译文（\(cached.paragraphs.count) 段）"
+            chapterTranslationLines = cached.paragraphs.prefix(80).map { p in
+                let o = p.original.trimmingCharacters(in: .whitespacesAndNewlines)
+                let tr = p.translated.trimmingCharacters(in: .whitespacesAndNewlines)
+                if tr.isEmpty { return o }
+                return o + "\n→ " + tr
+            }.filter { !$0.isEmpty }
+            translationPreview = chapterTranslationLines.prefix(12).joined(separator: "\n\n")
             if chapterBilingualHTML.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                chapterBilingualHTML = cached.paragraphs.map { "\($0.original)\n→ \($0.translated)" }.joined(separator: "\n\n")
+                chapterBilingualHTML = chapterTranslationLines.joined(separator: "\n\n")
             }
             showChapterTranslation = true
             return
@@ -998,9 +1017,15 @@ struct ReadiumPrototypeView: View {
             )
             chapterBilingualHTML = result.bilingualHTML
             chapterTranslationStatus = "完成（\(result.paragraphs.count) 段）"
-            translationPreview = String(Self.stripHTML(result.bilingualHTML).prefix(2000))
+            chapterTranslationLines = result.paragraphs.prefix(80).map { p in
+                let o = p.original.trimmingCharacters(in: .whitespacesAndNewlines)
+                let tr = p.translated.trimmingCharacters(in: .whitespacesAndNewlines)
+                if tr.isEmpty { return o }
+                return o + "\n→ " + tr
+            }.filter { !$0.isEmpty }
+            translationPreview = chapterTranslationLines.prefix(12).joined(separator: "\n\n")
             if chapterBilingualHTML.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                chapterBilingualHTML = result.paragraphs.map { "\($0.original)\n→ \($0.translated)" }.joined(separator: "\n\n")
+                chapterBilingualHTML = chapterTranslationLines.joined(separator: "\n\n")
             }
             showChapterTranslation = true
         } catch {

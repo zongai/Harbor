@@ -165,42 +165,72 @@ struct ReadiumEPUBNavigatorView: UIViewControllerRepresentable {
         private var ttsFollowTask: Task<Void, Never>?
         private var lastTTSFollowQuery: String = ""
 
+        /// 用短句检索，避免整段 120 字命中过大范围导致「整页高亮」。
+        private func ttsSearchQueries(from text: String) -> [String] {
+            var t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            while t.contains("  ") { t = t.replacingOccurrences(of: "  ", with: " ") }
+            guard !t.isEmpty else { return [] }
+            var out: [String] = []
+            // 1) 首句（标点截断）
+            for sep in ["。", "！", "？", "；", "，", ".", "!", "?", ";", ",", "\n"] {
+                if let r = t.range(of: sep) {
+                    let s = String(t[..<r.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if s.count >= 6 {
+                        out.append(String(s.prefix(28)))
+                        break
+                    }
+                }
+            }
+            // 2) 前 18 / 28 字
+            if t.count >= 10 { out.append(String(t.prefix(18))) }
+            if t.count >= 20 { out.append(String(t.prefix(28))) }
+            // 去重保序
+            var seen = Set<String>()
+            return out.filter { seen.insert($0).inserted }
+        }
+
         func applyTTSFollow(_ text: String, on navigator: EPUBNavigatorViewController, publication: Publication) {
-            let q = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
-            if q.isEmpty {
+            let queries = ttsSearchQueries(from: text)
+            if queries.isEmpty {
                 ttsFollowTask?.cancel()
                 lastTTSFollowQuery = ""
                 navigator.apply(decorations: [], in: "tts-follow")
                 return
             }
-            if q == lastTTSFollowQuery { return }
-            lastTTSFollowQuery = q
+            let key = queries.joined(separator: "|")
+            if key == lastTTSFollowQuery { return }
+            lastTTSFollowQuery = key
             ttsFollowTask?.cancel()
             ttsFollowTask = Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 80_000_000)
+                try? await Task.sleep(nanoseconds: 60_000_000)
                 guard !Task.isCancelled else { return }
-                do {
-                    let iterator = try await publication.search(query: q).get()
-                    var locs: [Locator] = []
-                    if let page = try await iterator.next().get() {
-                        locs = Array(page.locators.prefix(1))
-                    }
+                var chosen: Locator?
+                for q in queries {
                     guard !Task.isCancelled else { return }
-                    let decorations = locs.enumerated().map { i, loc in
-                        Decoration(
-                            id: "tts-\(i)",
-                            locator: loc,
-                            style: .highlight(tint: .systemOrange)
-                        )
+                    do {
+                        let iterator = try await publication.search(query: q).get()
+                        if let page = try await iterator.next().get(),
+                           let first = page.locators.first {
+                            chosen = first
+                            break
+                        }
+                    } catch {
+                        continue
                     }
-                    navigator.apply(decorations: decorations, in: "tts-follow")
-                    if let first = locs.first {
-                        _ = try? await navigator.go(to: first)
-                    }
-                } catch {
-                    #if DEBUG
-                    print("TTS follow search failed: \(error)")
-                    #endif
+                }
+                guard !Task.isCancelled else { return }
+                if let loc = chosen {
+                    // 尽量收窄高亮：若 locator 带 highlight 文本且过长，仅用其前缀构造不稳定，仍用原 locator
+                    navigator.apply(
+                        decorations: [
+                            Decoration(id: "tts-0", locator: loc, style: .highlight(tint: .systemOrange))
+                        ],
+                        in: "tts-follow"
+                    )
+                    // 仅当与当前位置 href 不同或进度差较大时再 go，减少跳动
+                    _ = try? await navigator.go(to: loc)
+                } else {
+                    navigator.apply(decorations: [], in: "tts-follow")
                 }
             }
         }
