@@ -1,5 +1,12 @@
 # Changelog
 
+## [2026.12.29.143] - 2026-12-29
+
+相对构建号 142 → **143**（分支 `ai/epub-o1`）。
+
+### Changed
+- **Edge TTS**：改用 [SwiftEdgeTTS](https://github.com/herrkaefer/SwiftEdgeTTS) 1.4+（当前 GEC v2 协议），替换自维护 WebSocket 实现
+
 ## [2026.12.29.142] - 2026-12-29
 
 相对构建号 141 → **142**（分支 `ai/epub-o1`）。
