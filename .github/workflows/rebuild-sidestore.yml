@@ -120,7 +120,7 @@ jobs:
           if git diff --staged --quiet; then
             echo "sidestore-apps.json unchanged"
           else
-            git commit -m "chore: SideStore source after successful IPA build"
+            git commit -m "chore: SideStore source after successful IPA build [skip verify]"
             git push origin "HEAD:${{ steps.br.outputs.branch }}"
           fi
 
