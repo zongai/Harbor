@@ -1,7 +1,7 @@
 {
   "apps": [
     {
-      "file": "Harbor-2026.12.29.144-build280.ipa",
+      "file": "Harbor-2026.12.29.146-build282.ipa",
       "bundleIdentifier": "com.example.Harbor",
       "name": "Harbor",
       "developerName": "zongai",
@@ -10,11 +10,11 @@
       "iconURL": "https://raw.githubusercontent.com/zongai/zoo/refs/heads/main/Harbor.png",
       "banner": "https://raw.githubusercontent.com/zongai/zoo/refs/heads/main/banner.png",
       "tintColor": "3478F6",
-      "version": "2026.12.29.144",
+      "version": "2026.12.29.146",
       "versionDate": "2026-12-29",
-      "versionDescription": "v2026.12.29.144-build280：CI 构建成功后自动同步 SideStore 源。",
+      "versionDescription": "v2026.12.29.146 (build 282)：默认 Readium 阅读器与 UI 精简。",
       "minOSVersion": "17.0",
-      "size": 14913962
+      "size": 14923636
     }
   ]
 }
